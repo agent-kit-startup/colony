@@ -295,6 +295,8 @@ export class RunControls {
     };
     const go = () => {
       if (done || start.disabled) return;
+      // Blur first: a model typed then Enter still fires its change (remembered per folder).
+      (document.activeElement as HTMLElement | null)?.blur?.();
       close();
       void o.onStart();
     };
@@ -336,7 +338,11 @@ export class RunControls {
       h("div", { class: "engine-actions" }, start, cancelBtn, h("span", { class: "hint run-keys" }, o.noteIn && !o.noteIn.disabled ? NOTE_KEYS_HINT : KEYS_HINT)),
     );
     const overlay = h("div", { id: "run-dialog", "data-kind": o.kind }, box);
-    overlay.addEventListener("click", (ev) => ev.target === overlay && cancel());
+    // Cancel on a click on the backdrop only: a text selection dragged out of the Note ends
+    // its click on the backdrop and must not discard the note.
+    let downOnBackdrop = false;
+    overlay.addEventListener("mousedown", (ev) => (downOnBackdrop = ev.target === overlay));
+    overlay.addEventListener("click", (ev) => ev.target === overlay && downOnBackdrop && cancel());
     window.addEventListener("keydown", onKey, true);
     document.body.append(overlay);
     (start.disabled ? (o.noteIn && !o.noteIn.disabled ? o.noteIn : this.backend) : start).focus();

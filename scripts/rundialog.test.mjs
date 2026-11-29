@@ -119,7 +119,12 @@ test("the relaunch lightbox: the note prefilled and editable, an empty or forged
   note.value = "fixed it";
   note.dispatchEvent({ type: "input" });
   assert.ok(!start.disabled);
+  // A selection dragged out of the note ends on the overlay: no cancel.
+  d.dispatchEvent({ type: "mousedown", target: note });
+  d.dispatchEvent({ type: "click", target: d });
+  assert.ok(dialog(), "a drag out of the note does not cancel");
   // A click on the overlay itself (not the box) cancels.
+  d.dispatchEvent({ type: "mousedown", target: d });
   d.dispatchEvent({ type: "click", target: d });
   assert.equal(dialog(), null);
   assert.equal(cancelled, 1);
