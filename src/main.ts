@@ -2416,22 +2416,30 @@ const host: DriverChatHost = {
   engine: () => controls.backend.value,
   relaunchQueue: async (note) => {
     if (!workspace) return status("Open a folder first");
-    const engine = controls.backend.value;
     // A note needs the queue as a driver run (an engine with `queue gates` has it).
     const mode = await api.queueMode().catch((e) => ({ driver: false, protocol: null, note: `Queue mode: ${errText(e)}` }));
     if (!mode.driver) return status(`Relaunch with resolution: ${mode.note}`);
-    const lines = note.split("\n").length;
-    const ok = await confirmAction(
-      `Relaunch agent-kit run-plan-all with ${engine} in ${workspace.name}, with your resolution note (${lines} line${lines === 1 ? "" : "s"}) after the command text? The note is context only: every gate the new run opens, queue-confirm included, still waits for you in the Inbox. It never runs /git-prod.`,
-      "Relaunch with resolution",
-    );
-    if (!ok) return status("Queue run not relaunched");
-    try {
-      const run = await runs.start({ backend: engine, maxTicks: 1, command: "run-plan-all", model: controls.model.value.trim() || undefined, note });
-      return status(`Queue run #${run.id} relaunched in ${run.name} (${run.backend}) with your resolution note`);
-    } catch (e) {
-      return status(`Relaunch with resolution: ${errText(e)}`);
-    }
+    const stored = Array.isArray(snapshot.runQueue.queue) && snapshot.runQueue.queue.length > 0;
+    // The queue lightbox with the note prefilled and editable; the engine and model are read
+    // when Start is pressed. It returns once the dialog is open (the driver chat goes on).
+    controls.openQueueDialog({
+      kind: "relaunch",
+      lines: [
+        `agent-kit run-plan-all in ${workspace.name}, with your resolution note after the command text. The note is context only: every gate the new run opens, queue-confirm included, still waits for you in the Inbox.`,
+        stored ? "It resumes the HANDOFF queue." : "HANDOFF has no queue: it proposes one and asks you to confirm it (queue-confirm).",
+        "It runs as an agent run; its gates appear in the Inbox. It never runs /git-prod.",
+      ],
+      note: { value: note },
+      onCancel: () => status("Queue run not relaunched"),
+      onStart: async (o) => {
+        try {
+          const run = await runs.start({ backend: o.backend, maxTicks: 1, command: "run-plan-all", model: o.model, note: o.note });
+          return status(`Queue run #${run.id} relaunched in ${run.name} (${run.backend}) with your resolution note`);
+        } catch (e) {
+          return status(`Relaunch with resolution: ${errText(e)}`);
+        }
+      },
+    });
   },
   chatAgent: async (engine, model) => {
     if (!workspace) return status("Open a folder first");
@@ -2476,37 +2484,47 @@ const host: DriverChatHost = {
   },
   runQueue: async () => {
     if (!workspace) return status("Open a folder first");
-    const engine = controls.backend.value;
+    const folder = workspace;
     // Driver protocol 1.2.0+: the queue runs as a driver run (gates in the Inbox, the queue
     // in Mission). Older or unknown engine, or the smoke's --dry-run: a terminal tab.
-    const mode = smokeDryRun
+    const dryRun = smokeDryRun;
+    const mode = dryRun
       ? { driver: false, protocol: null, note: "--dry-run runs in a terminal tab" }
       : await api.queueMode().catch((e) => ({ driver: false, protocol: null, note: `Queue mode: ${errText(e)}` }));
     const where = mode.driver
-      ? "as an agent run; its gates appear in the Inbox"
-      : "in a terminal tab; answer its numbered gates there";
+      ? "It runs as an agent run; its gates appear in the Inbox"
+      : `It runs in a terminal tab; answer its numbered gates there (${mode.note})`;
     // Like the kit: no stored queue (or no active plan) is fine, run-plan-all proposes one.
     const stored = Array.isArray(snapshot.runQueue.queue) && snapshot.runQueue.queue.length > 0;
     const what = stored
       ? "It resumes the HANDOFF queue (asking first if the backlog changed since it was confirmed)"
       : "HANDOFF has no queue: it proposes one from the active plan and the backlog and asks you to confirm it (queue-confirm) before it writes HANDOFF. With no eligible plan it reports that and stops";
-    const ok = await confirmAction(`Start agent-kit run-plan-all with ${engine} in ${workspace.name}? ${what}. It runs ${where}. It never runs /git-prod.`, "Run queue");
-    if (!ok) return status("Queue run not started");
-    if (mode.driver) {
-      try {
-        const run = await runs.start({ backend: engine, maxTicks: 1, command: "run-plan-all", model: controls.model.value.trim() || undefined });
-        return status(`Queue run #${run.id} started in ${run.name} (${run.backend})`);
-      } catch (e) {
-        return status(`Run queue: ${errText(e)}`);
-      }
-    }
-    try {
-      const l = await api.termLaunch({ kind: "run-plan-all", engine, model: controls.model.value.trim(), dryRun: smokeDryRun });
-      status([mode.note, l.note].filter(Boolean).join(" · "));
-      return openTermTab(l.argv, l.label, l.argv.join(" "), "queue", { kind: "queue", plan: "", backend: engine, engine });
-    } catch (e) {
-      status(`Run queue: ${errText(e)}`);
-    }
+    // --note reaches the queue only as a driver run (the terminal launch passes none), and an
+    // engine without `queue gates` ignores it (the driver chat's probe, when it ran).
+    const noteOff = driverChat.noteSupported(folder.root) === false ? "This engine ignores run-plan-all --note (no queue gates helper): update it in Settings → Engine… to pass a note" : undefined;
+    controls.openQueueDialog({
+      kind: "queue",
+      lines: [`agent-kit run-plan-all in ${folder.name}. ${what}.`, `${where}.${mode.driver ? "" : " A note needs the queue as an agent run."}`, "It never runs /git-prod."],
+      note: mode.driver ? { value: "", off: noteOff } : null,
+      onCancel: () => status("Queue run not started"),
+      onStart: async (o) => {
+        if (mode.driver) {
+          try {
+            const run = await runs.start({ backend: o.backend, maxTicks: 1, command: "run-plan-all", model: o.model, note: o.note });
+            return status(`Queue run #${run.id} started in ${run.name} (${run.backend})${o.note ? " with your note" : ""}`);
+          } catch (e) {
+            return status(`Run queue: ${errText(e)}`);
+          }
+        }
+        try {
+          const l = await api.termLaunch({ kind: "run-plan-all", engine: o.backend, model: o.model ?? "", dryRun });
+          status([mode.note, l.note].filter(Boolean).join(" · "));
+          return openTermTab(l.argv, l.label, l.argv.join(" "), "queue", { kind: "queue", plan: "", backend: o.backend, engine: o.backend });
+        } catch (e) {
+          status(`Run queue: ${errText(e)}`);
+        }
+      },
+    });
   },
   interactive: async (prompt, why, o) => {
     if (!workspace) return status("Open a folder first");
@@ -5871,6 +5889,7 @@ async function runSmoke(root: string, info: StartupInfo, bootLayout: LayoutSetti
     // Queue runner from the Queue view. Fixture: the fake CLI announces driver protocol
     // 1.2.0, so the queue starts as a driver run: the Queue view follows its queue_state and
     // its gate is answered from the Inbox. Real CLI: --dry-run in a terminal tab, no agent.
+    // Run queue opens the queue lightbox (agent.ts openQueueDialog); its Start starts it.
     const realConfirmAction = confirmAction;
     let confirmed = "";
     confirmAction = async (m) => {
@@ -5880,10 +5899,27 @@ async function runSmoke(root: string, info: StartupInfo, bootLayout: LayoutSetti
     smokeDryRun = !fixture;
     showTab("queue");
     const qBtn = view("queue").querySelector<HTMLButtonElement>('[data-act="run-queue"]');
+    // The open lightbox: its text, the engine fields it shows, its Note, and Enter in the
+    // Note (a new line, not a start), then Start through its own button.
+    const queueLightbox = async (kind: "queue" | "relaunch") => {
+      const open = await until(() => !!document.querySelector(`#run-dialog[data-kind="${kind}"] [data-act="run-start"]`), 10000);
+      const d = document.getElementById("run-dialog");
+      const text = d?.querySelector(".run-box")?.textContent ?? "";
+      const fields = [...(d?.querySelectorAll<HTMLElement>(".engine-bar > label") ?? [])].filter((l) => !l.hidden).map((l) => l.firstElementChild?.textContent ?? "").join(",");
+      const note = d?.querySelector<HTMLTextAreaElement>("textarea.run-queue-note") ?? null;
+      note?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      const enterInNoteStays = !note || !!document.querySelector(`#run-dialog[data-kind="${kind}"]`);
+      return { open, text, fields, note: note ? note.value : null, noteOff: !!note?.disabled, enterInNoteStays };
+    };
+    const startLightbox = () => document.querySelector<HTMLButtonElement>('#run-dialog [data-act="run-start"]')?.click();
     if (fixture) {
       const before = new Set(runs.runs.keys());
       const newQueueRun = () => runs.list().find((r) => !before.has(r.id) && r.command === "run-plan-all");
       qBtn?.click();
+      const lb = await queueLightbox("queue");
+      const lbOk = lb.open && lb.fields === "Engine,Model" && lb.note === "" && lb.enterInNoteStays && lb.text.includes("Inbox") && lb.text.includes("never runs /git-prod") && (lb.text.includes("resumes the HANDOFF queue") || lb.text.includes("queue-confirm")) && !newQueueRun();
+      await log("queue-lightbox", lbOk, { ...lb, text: lb.text.slice(0, 400) });
+      startLightbox();
       await until(() => !!newQueueRun()?.gate, 15000);
       const qRun = newQueueRun();
       showTab("queue");
@@ -5905,7 +5941,7 @@ async function runSmoke(root: string, info: StartupInfo, bootLayout: LayoutSetti
       const states = qRun?.items.filter((i) => i.kind === "ev" && i.ev.type === "queue_state").length ?? 0;
       await log(
         "queue-driver",
-        !!qBtn && !!qRun && confirmed.includes("Inbox") && followed && !!qCard && qSent.askId === "smoke-queue-gate" && qSent.reply === 1 && qRun.exitCode === 0 && states === 2 && tabs.has(`run:${qRun.id}`),
+        !!qBtn && !!qRun && lbOk && followed && !!qCard && qSent.askId === "smoke-queue-gate" && qSent.reply === 1 && qRun.exitCode === 0 && states === 2 && tabs.has(`run:${qRun.id}`),
         { run: qRun?.id, cmd: qRun?.cmd, cursor: qNote?.dataset.cursor ?? null, current: qRun?.queue?.current ?? null, card: !!qCard, reply: qReply.slice(0, 120), exit: qRun?.exitCode, states },
       );
       // Token usage (driver protocol 1.3.0, the fake announces it): the run-plan run took
@@ -5944,6 +5980,15 @@ async function runSmoke(root: string, info: StartupInfo, bootLayout: LayoutSetti
       const backendRefused = !backendRefusal.startsWith("started") && backendRefusal.includes("HITL_GATE: or HITL_REPLY:") && runs.list().length === runsBefore;
       dc?.querySelector<HTMLButtonElement>('[data-act="dc-reset"]')?.click();
       reset = dcNote?.value === prefilled;
+      // Relaunch with resolution opens the same lightbox with the note prefilled and
+      // editable; Escape cancels it and starts nothing.
+      const runsBeforeRelaunch = runs.list().length;
+      view("queue").querySelector<HTMLButtonElement>('.driver-chat [data-act="dc-relaunch"]')?.click();
+      const rl = await queueLightbox("relaunch");
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      await wait(100);
+      const rlOk = rl.open && rl.fields === "Engine,Model" && rl.note === prefilled.trim() && !rl.noteOff && rl.enterInNoteStays && rl.text.includes("never runs /git-prod") && !document.getElementById("run-dialog") && runs.list().length === runsBeforeRelaunch;
+      await log("relaunch-lightbox", rlOk, { ...rl, note: rl.note?.slice(0, 160) ?? null, text: rl.text.slice(0, 400), closed: !document.getElementById("run-dialog"), runs: runs.list().length - runsBeforeRelaunch });
       // Budget below the queue run's 5700 tokens: the panel's token line turns over budget.
       const budgetIn = dc?.querySelector<HTMLInputElement>(".dc-budget-in") ?? null;
       let over = false;
@@ -5966,12 +6011,17 @@ async function runSmoke(root: string, info: StartupInfo, bootLayout: LayoutSetti
     } else {
       const termsBefore = centerTerms.size;
       qBtn?.click();
+      const lb = await queueLightbox("queue");
+      // A terminal launch passes no --note: the lightbox has no Note and says so.
+      const lbOk = lb.open && lb.fields === "Engine,Model" && lb.note === null && lb.text.includes("terminal tab") && lb.text.includes("--dry-run") && lb.text.includes("never runs /git-prod") && centerTerms.size === termsBefore;
+      await log("queue-lightbox", lbOk, { ...lb, text: lb.text.slice(0, 400) });
+      startLightbox();
       await until(() => centerTerms.size > termsBefore, 5000);
       const qTab = activeTab;
       const qView = centerTerms.get(qTab);
       await until(() => !!qView?.exited, 30000);
       const qOut = (qView?.output ?? "").replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
-      await log("queue-tab", !!qBtn && qTab.startsWith("term:") && confirmed.includes("run-plan-all") && qView?.exitCode === 0 && qOut.length > 0, { tab: tabs.get(qTab)?.tip, exit: qView?.exitCode, out: qOut.slice(0, 200) });
+      await log("queue-tab", !!qBtn && qTab.startsWith("term:") && lbOk && qView?.exitCode === 0 && qOut.length > 0, { tab: tabs.get(qTab)?.tip, exit: qView?.exitCode, out: qOut.slice(0, 200) });
       // The queue terminal stays a centre tab (dimmed once it exited); the drawer lists the
       // user's shells only and does not repeat it.
       const qListed = drawerListing();

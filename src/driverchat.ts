@@ -28,7 +28,8 @@ export const RELAUNCH_TIP = "agent-kit run-plan-all --note: relaunch the queue w
 export interface DriverChatHost extends CockpitHost {
   /** The engine (backend id) the Run controls have selected. */
   engine(): string;
-  /** Confirm, then start `agent-kit run-plan-all --note <note>` as a driver run. */
+  /** The queue lightbox with `note` prefilled and editable; its Start runs
+   *  `agent-kit run-plan-all --note <note>` as a driver run. */
   relaunchQueue(note: string): Promise<unknown>;
   /** The vendor CLI of `engine` in a terminal tab on `model` ("" = its default), no prompt. */
   chatAgent(engine: string, model: string): Promise<unknown>;
@@ -96,6 +97,12 @@ export class DriverChat {
       this.wasLive = live;
       this.render();
     });
+  }
+
+  /** Whether the engine takes `run-plan-all --note` in `root` (it has `queue gates`), as the
+   *  last probe found; null before a probe of that folder. */
+  noteSupported(root: string): boolean | null {
+    return root && root === this.root ? this.supported : null;
   }
 
   /** Form fields this panel keeps across the Queue view's re-renders. */

@@ -31,8 +31,9 @@ export interface CockpitHost {
   /** Stop driver run `runId`: at its open gate (`{"type":"stop"}`), after the current tick
    *  (driver protocol 1.5.0 `stop_after_tick`), or kill it after a confirmation. */
   stopRun(runId: number, how: "gate" | "after-tick" | "kill"): Promise<unknown>;
-  /** `agent-kit run-plan-all` after a confirmation: a driver run (gates in the Inbox) or,
-   *  on an engine without its driver mode, a terminal tab. Needs no stored queue. */
+  /** The queue lightbox (agent.ts openQueueDialog), whose Start runs `agent-kit run-plan-all`:
+   *  a driver run (gates in the Inbox) or, on an engine without its driver mode, a terminal
+   *  tab. Needs no stored queue. */
   runQueue(): Promise<unknown>;
   /** The vendor CLI in a terminal tab; `prompt` is one allowlisted kit slash command, with
    *  its context. Launches on the click; `/git-prod`, `/kit-prod` and a `project` row
