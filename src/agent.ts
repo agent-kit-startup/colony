@@ -259,8 +259,12 @@ export class RunControls {
     const system = sys ? choiceValue(sys) : undefined;
     const keep = this.explicit ? this.wanted || this.backend.value || "claude" : (system ?? (this.backend.value || "claude"));
     const keepLimit = this.onLimit.value;
-    this.shown = engineOptions(choices, keep, this.loaded);
-    this.backend.replaceChildren(
+    const next = engineOptions(choices, keep, this.loaded);
+    // The table is re-read on every focus and dialog open: rebuild the options only when they
+    // changed, so an open dropdown is not replaced under the pointer.
+    const same = next.length === this.shown.length && next.every((o, i) => JSON.stringify(o) === JSON.stringify(this.shown[i]));
+    this.shown = next;
+    if (!same) this.backend.replaceChildren(
       ...this.shown.map((o) => {
         const opt = h("option", { value: o.value, ...(o.title ? { title: o.title } : {}) }, o.text);
         if (o.disabled) opt.disabled = true;
@@ -268,7 +272,7 @@ export class RunControls {
       }),
     );
     const limitName = (id: string) => this.shown.find((o) => o.value === id)?.text ?? id;
-    this.onLimit.replaceChildren(h("option", { value: "" }, "stop"), ...limitIds(choices).map((id) => h("option", { value: id }, limitName(id))));
+    if (!same) this.onLimit.replaceChildren(h("option", { value: "" }, "stop"), ...limitIds(choices).map((id) => h("option", { value: id }, limitName(id))));
     this.backend.value = this.shown.some((o) => o.value === keep) ? keep : (this.shown.find((o) => !o.disabled)?.value ?? "claude");
     this.onLimit.value = keepLimit;
     this.renderNote();

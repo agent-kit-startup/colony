@@ -644,6 +644,9 @@ input.search { width: 220px; max-width: 100%; }
 #run-dialog { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); display: flex; justify-content: center; align-items: flex-start; padding-top: 80px; z-index: 50; }
 .run-box { width: min(560px, 92vw); gap: var(--mc-space-md); }
 .run-box .engine-bar { border-top: 0; padding-top: 0; }
+/* A local model's option text carries its state and reason: the closed picker stays inside the
+   dialog (the open list still shows the whole text). */
+.run-box .engine-bar select { max-width: min(440px, 70vw); text-overflow: ellipsis; }
 /* The queue lightbox's Note (run-plan-all --note) and its refusal line; plain text lines,
    no callout: the textarea's focus changes only its 1px border colour. */
 .run-field { display: flex; flex-direction: column; gap: 4px; font-size: var(--mc-chrome-subtitle-size); }

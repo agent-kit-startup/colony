@@ -6125,6 +6125,73 @@ async function runSmoke(root: string, info: StartupInfo, bootLayout: LayoutSetti
       // Driver motion (src/motionsmoke.ts): one fake run through running, gate, running and done,
       // read on the run chip, the transcript and the cockpit, with motion allowed and under reduce.
       await motionSmoke({ log, wait, until, shot, showTab, view, onMission, playRun, closeTab });
+      pick(controls.model, "smoke-model");
+      await wait(300);
+    }
+    // Open interactive: the vendor CLI in a center terminal tab (fixture: a fake claude;
+    // real: the argv is resolved, the real vendor CLI is not started by the smoke).
+    pick(controls.backend, "claude");
+    if (fixture) {
+      // The top bar's button (no prompt), then a Plans-view style launch with a kit
+      // command as the first prompt (same host call the Run…/Edit…/Resume… buttons make).
+      showTab("mission");
+      const iBtn = $("top-actions").querySelector<HTMLButtonElement>('[data-cmd="interactive"]');
+      const tBefore = centerTerms.size;
+      iBtn?.click();
+      await until(() => centerTerms.size > tBefore, 5000);
+      const iTab = activeTab;
+      const iView = centerTerms.get(iTab);
+      await until(() => (iView?.output ?? "").includes("fake claude ready"), 8000);
+      const iProof = await api.readTextFile(`${root}/interactive-proof.txt`).catch((e) => `missing: ${errText(e)}`);
+      await shot("interactive");
+      // Mixed sessions: the interactive CLI is a centre tab next to the driver run tab, the
+      // drawer holds the user's shells only (no repeat of the centre terminal tabs).
+      const iListed = drawerListing();
+      const iCentre = activeTab === iTab && !!focused.bar.querySelector(`.tab.active[data-tab="${iTab}"]`);
+      await shot("terminal-drawer");
+      await closeTab(iTab);
+      const listOk = !iListed.named.length && iListed.shells === terminals.count && terminals.count > 0 && iCentre && tabs.has(`run:${run.id}`) && !centerTerms.has(iTab);
+      confirmed = "";
+      const p = (await host.interactive(`/run-plan ${planFile}`, "smoke")) as { id: string; view: TermView } | undefined;
+      await until(() => (p?.view.output ?? "").includes("fake claude ready"), 8000);
+      const pProof = await api.readTextFile(`${root}/interactive-proof.txt`).catch((e) => `missing: ${errText(e)}`);
+      // Its gate badge sits on its centre tab; the drawer still lists the shells only.
+      if (p) await until(() => !!focused.bar.querySelector(`.tab[data-tab="${p.id}"] .badge.warn`), 4000);
+      const pBadge = p ? focused.bar.querySelector<HTMLElement>(`.tab[data-tab="${p.id}"] .badge.warn`) : null;
+      const pListed = drawerListing();
+      await log("terminal-drawer-list", listOk && pBadge?.textContent === "gate" && !pListed.named.length && pListed.shells === terminals.count, { withInteractive: iListed, withGateTab: pListed, centreTab: iCentre, gateBadge: pBadge?.textContent ?? null, runTab: `run:${run.id}` });
+      // A terminal tab that printed a HITL_GATE line: gate marker on its tab, a card in the
+      // Inbox's Live gates, the title counter and a (recorded) notification.
+      if (p) {
+        const key = `${p.id}:fake-gate`;
+        await until(() => pendingGates().some((g) => g.key === key), 4000);
+        const tabBtn = focused.bar.querySelector<HTMLElement>(`.tab[data-tab="${p.id}"]`);
+        const tCard = inbox.el.querySelector<HTMLElement>(`.inbox-card[data-tab="${p.id}"]`);
+        const n = pendingGates().length;
+        await log("terminal-gate", n === 1 && !!tabBtn?.classList.contains("run-gate") && tabBtn.querySelector(".badge")?.textContent === "gate" && tCard?.dataset.key === key && !!tCard.querySelector(".inbox-line")?.textContent?.includes("Go | Wait") && Number($("inbox-badge")?.textContent) === 1 && document.title.startsWith("(1) ") && alerts.log.some((x) => x.key === key && !x.sent), {
+          gates: pendingGates().map((g) => g.key),
+          tab: tabBtn?.className ?? null,
+          card: tCard?.textContent?.slice(0, 160) ?? null,
+          title: document.title,
+        });
+      }
+      await log(
+        "interactive-tab",
+        !!iBtn && iTab.startsWith("term:") && iProof.includes("args: --model smoke-model\n") && iProof.includes(`cwd: ${root}`) && pProof.includes(`args: --model smoke-model /run-plan ${planFile}`) && !confirmed.includes("/run-plan"),
+        { tab: tabs.get(iTab)?.label, proof: iProof.trim(), promptTab: p ? tabs.get(p.id)?.label : null, promptProof: pProof.trim() },
+      );
+      if (p) await closeTab(p.id);
+    } else {
+      const l = await api.termLaunch({ kind: "interactive", engine: "claude" }).then(
+        (x) => x,
+        (e) => ({ error: errText(e) }),
+      );
+      await log("interactive-tab", "argv" in l && /\/claude$/.test(l.argv[0]), { resolved: l, spawned: false, why: "the smoke never starts a real vendor session" });
+    }
+    await smokeLive({ root, fixture, planFile, runId: run.id, log, wait, until, view, shot, host, activeTab: () => activeTab, closeTab, openInEditor, picker: controls.backend });
+    // After smokeLive: its agent-runs-driver step reads the first run in the Agent runs card,
+    // which lists the newest 8 launches only.
+    if (fixture) {
       // Local models (driver protocol 1.6.0; the fake's `models --json` and `run-plan
       // --backend local`): the picker lists each model with its state, a local pick hides
       // Model and On limit and is remembered as backend local + localModel, the run starts
@@ -6190,70 +6257,9 @@ async function runSmoke(root: string, info: StartupInfo, bootLayout: LayoutSetti
       const lo2 = await api.termLaunch({ kind: "interactive", engine: "local", model: "ollama:smoke-llama:8b" }).then((x) => ({ argv: x.argv, label: x.label }), (e) => ({ error: errText(e) }));
       const liOk = "argv" in li ? /\/omarchy-agent$/.test(li.argv[0]) && li.argv.slice(1).join(" ") === "--inline --local-model smoke-qwen" : li.error.includes("omarchy-agent not found");
       await log("local-interactive", liOk && "error" in lo2 && lo2.error.includes("only an Omarchy model") && !JSON.stringify([li, lo2]).match(/claude|codex/), { omarchy: li, ollama: lo2 });
-      pick(controls.model, "smoke-model");
+      pick(controls.backend, "claude");
       await wait(300);
     }
-    // Open interactive: the vendor CLI in a center terminal tab (fixture: a fake claude;
-    // real: the argv is resolved, the real vendor CLI is not started by the smoke).
-    pick(controls.backend, "claude");
-    if (fixture) {
-      // The top bar's button (no prompt), then a Plans-view style launch with a kit
-      // command as the first prompt (same host call the Run…/Edit…/Resume… buttons make).
-      showTab("mission");
-      const iBtn = $("top-actions").querySelector<HTMLButtonElement>('[data-cmd="interactive"]');
-      const tBefore = centerTerms.size;
-      iBtn?.click();
-      await until(() => centerTerms.size > tBefore, 5000);
-      const iTab = activeTab;
-      const iView = centerTerms.get(iTab);
-      await until(() => (iView?.output ?? "").includes("fake claude ready"), 8000);
-      const iProof = await api.readTextFile(`${root}/interactive-proof.txt`).catch((e) => `missing: ${errText(e)}`);
-      await shot("interactive");
-      // Mixed sessions: the interactive CLI is a centre tab next to the driver run tab, the
-      // drawer holds the user's shells only (no repeat of the centre terminal tabs).
-      const iListed = drawerListing();
-      const iCentre = activeTab === iTab && !!focused.bar.querySelector(`.tab.active[data-tab="${iTab}"]`);
-      await shot("terminal-drawer");
-      await closeTab(iTab);
-      const listOk = !iListed.named.length && iListed.shells === terminals.count && terminals.count > 0 && iCentre && tabs.has(`run:${run.id}`) && !centerTerms.has(iTab);
-      confirmed = "";
-      const p = (await host.interactive(`/run-plan ${planFile}`, "smoke")) as { id: string; view: TermView } | undefined;
-      await until(() => (p?.view.output ?? "").includes("fake claude ready"), 8000);
-      const pProof = await api.readTextFile(`${root}/interactive-proof.txt`).catch((e) => `missing: ${errText(e)}`);
-      // Its gate badge sits on its centre tab; the drawer still lists the shells only.
-      if (p) await until(() => !!focused.bar.querySelector(`.tab[data-tab="${p.id}"] .badge.warn`), 4000);
-      const pBadge = p ? focused.bar.querySelector<HTMLElement>(`.tab[data-tab="${p.id}"] .badge.warn`) : null;
-      const pListed = drawerListing();
-      await log("terminal-drawer-list", listOk && pBadge?.textContent === "gate" && !pListed.named.length && pListed.shells === terminals.count, { withInteractive: iListed, withGateTab: pListed, centreTab: iCentre, gateBadge: pBadge?.textContent ?? null, runTab: `run:${run.id}` });
-      // A terminal tab that printed a HITL_GATE line: gate marker on its tab, a card in the
-      // Inbox's Live gates, the title counter and a (recorded) notification.
-      if (p) {
-        const key = `${p.id}:fake-gate`;
-        await until(() => pendingGates().some((g) => g.key === key), 4000);
-        const tabBtn = focused.bar.querySelector<HTMLElement>(`.tab[data-tab="${p.id}"]`);
-        const tCard = inbox.el.querySelector<HTMLElement>(`.inbox-card[data-tab="${p.id}"]`);
-        const n = pendingGates().length;
-        await log("terminal-gate", n === 1 && !!tabBtn?.classList.contains("run-gate") && tabBtn.querySelector(".badge")?.textContent === "gate" && tCard?.dataset.key === key && !!tCard.querySelector(".inbox-line")?.textContent?.includes("Go | Wait") && Number($("inbox-badge")?.textContent) === 1 && document.title.startsWith("(1) ") && alerts.log.some((x) => x.key === key && !x.sent), {
-          gates: pendingGates().map((g) => g.key),
-          tab: tabBtn?.className ?? null,
-          card: tCard?.textContent?.slice(0, 160) ?? null,
-          title: document.title,
-        });
-      }
-      await log(
-        "interactive-tab",
-        !!iBtn && iTab.startsWith("term:") && iProof.includes("args: --model smoke-model\n") && iProof.includes(`cwd: ${root}`) && pProof.includes(`args: --model smoke-model /run-plan ${planFile}`) && !confirmed.includes("/run-plan"),
-        { tab: tabs.get(iTab)?.label, proof: iProof.trim(), promptTab: p ? tabs.get(p.id)?.label : null, promptProof: pProof.trim() },
-      );
-      if (p) await closeTab(p.id);
-    } else {
-      const l = await api.termLaunch({ kind: "interactive", engine: "claude" }).then(
-        (x) => x,
-        (e) => ({ error: errText(e) }),
-      );
-      await log("interactive-tab", "argv" in l && /\/claude$/.test(l.argv[0]), { resolved: l, spawned: false, why: "the smoke never starts a real vendor session" });
-    }
-    await smokeLive({ root, fixture, planFile, runId: run.id, log, wait, until, view, shot, host, activeTab: () => activeTab, closeTab, openInEditor, picker: controls.backend });
     await terminals.create(); // a fresh shell tab: earlier steps may have closed the active one
     await chatSmoke({ root, fixture, log, wait, until, view, shot, showTab, term: (line) => terminals.sendToActive(line), activeTab: () => activeTab, tabLabel: (id) => tabs.get(id)?.label ?? "", termCount: () => centerTerms.size, closeTab });
     // The Explorer git workbench last: its fixture adds commits and a merge to the scratch repo.

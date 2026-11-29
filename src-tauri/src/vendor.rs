@@ -335,7 +335,7 @@ fn find_real(name: &str) -> Option<String> {
         "agent-kit-entry" => crate::engine::kit_command().ok().and_then(|k| k.args.into_iter().next()),
         "claude" => tools::find_bin("claude", Some("COLONY_CLAUDE_BIN")),
         "codex" => tools::find_bin("codex", Some("COLONY_CODEX_BIN")),
-        "omarchy-agent" => tools::find_bin("omarchy-agent", Some("COLONY_OMARCHY_AGENT_BIN")),
+        "omarchy-agent" => tools::find_bin("omarchy-agent", None),
         _ => None,
     };
     found.map(|p| p.display().to_string())

@@ -299,10 +299,11 @@ pub(crate) fn output_within(cmd: &mut Command, limit: Duration, max: u64) -> Res
     proctree::own_group(cmd);
     let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("failed to start: {e}"))?;
     let out = child.stdout.take().ok_or("no stdout")?;
-    let reader = std::thread::spawn(move || {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut buf = Vec::new();
         let _ = out.take(max).read_to_end(&mut buf);
-        buf
+        let _ = tx.send(buf);
     });
     let deadline = std::time::Instant::now() + limit;
     let status = loop {
@@ -321,13 +322,10 @@ pub(crate) fn output_within(cmd: &mut Command, limit: Duration, max: u64) -> Res
             }
         }
     };
-    // A grandchild that kept the pipe open: end the group so the reader returns.
-    #[cfg(unix)]
-    // SAFETY: as above; the group may already be gone (ESRCH is fine).
-    unsafe {
-        libc::kill(-(child.id() as i32), libc::SIGKILL);
-    }
-    let buf = reader.join().map_err(|_| "reader panicked")?;
+    // The leader is reaped, so its group id is not signalled again (it may be reused). A
+    // grandchild that kept the pipe open only delays the read until the deadline.
+    let left = deadline.saturating_duration_since(std::time::Instant::now()).max(Duration::from_millis(200));
+    let buf = rx.recv_timeout(left).map_err(|_| format!("output still open after {} s", limit.as_secs()))?;
     if !status.success() {
         return Err(format!("exited {}", status.code().map(|c| c.to_string()).unwrap_or_else(|| "on a signal".into())));
     }
@@ -781,6 +779,12 @@ mod tests {
         slow.args(["-c", "sleep 30 & sleep 30"]);
         let e = output_within(&mut slow, Duration::from_millis(400), 1024).unwrap_err();
         assert!(e.contains("no answer") && t.elapsed() < Duration::from_secs(5), "{e} after {:?}", t.elapsed());
+        // The leader exits but a grandchild keeps stdout open: the read gives up at the deadline.
+        let t = Instant::now();
+        let mut held = Command::new("sh");
+        held.args(["-c", "sleep 2 & echo hi"]);
+        let e = output_within(&mut held, Duration::from_millis(400), 1024).unwrap_err();
+        assert!(e.contains("still open") && t.elapsed() < Duration::from_secs(2), "{e} after {:?}", t.elapsed());
         let mut big = Command::new("sh");
         big.args(["-c", "head -c 4096 /dev/zero"]);
         assert_eq!(output_within(&mut big, Duration::from_secs(5), 100).unwrap().len(), 100);

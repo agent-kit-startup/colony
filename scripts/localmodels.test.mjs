@@ -177,6 +177,21 @@ test("a remembered local model survives the table read, and a removed one is sho
   byAct("run-cancel").click();
 });
 
+test("a refresh with the same table keeps the option elements (an open dropdown is not replaced)", async () => {
+  table = TABLE;
+  settings = {};
+  const c = new RunControls(() => {});
+  await flush();
+  const first = c.backend.children[5];
+  c.refreshChoices();
+  await flush();
+  assert.equal(c.backend.children[5], first, "same table: same <option>");
+  table = TABLE.filter((r) => r.model !== "ollama:llama3.1:8b");
+  c.refreshChoices();
+  await flush();
+  assert.equal(c.backend.children.length, TABLE.length - 1, "a changed table rebuilds them");
+});
+
 test("with no choice for the folder, Omarchy's local default picks its model; a newer pick wins", async () => {
   table = TABLE.map((r) => (r.model === "omarchy:qwen3.8-27b-gufo" ? { ...r, systemDefault: true } : r));
   settings = {};
