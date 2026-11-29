@@ -612,7 +612,7 @@ export class MissionView extends View {
     const prev = pend ? ([...(pp?.todos ?? [])].reverse().find((t) => t.status === "completed") ?? null) : todo(now.previousTodo);
     const next = pend ? (pp?.nextTodo ?? null) : todo(now.nextTodo);
     const mode = pend ? `${KIND_LABEL[pend.kind]} · ${pend.backend}` : str(now.mode);
-    const engine = this.controls.backend.value;
+    const engine = this.controls.engineText();
     const meta = metaRow([
       { icon: "folder", text: str(sys.name), title: `Folder: ${str(sys.name)}` },
       { icon: "git", text: str(snapshot.git.branch), mono: true, title: `Branch: ${str(snapshot.git.branch)}` },

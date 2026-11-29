@@ -10,7 +10,7 @@ import { ContextStrip } from "./contextstrip";
 import { cardEnters, queueCard, runState } from "./drivermotion";
 import { icon, oneShot, stateMark } from "./icons";
 import { type Align, type Block, type ListItem, linkKind, parseBlocks, parseInline } from "./markdown";
-import { type Ev, queuePosition, queueState, type Run, type RunItem, runLabel, runs, runTokens } from "./runs";
+import { type Ev, modelLoading, modelLoadingText, queuePosition, queueState, type Run, type RunItem, runLabel, runs, runTokens } from "./runs";
 import { pill } from "./ui";
 
 const RESULT_MAX = 6000;
@@ -136,6 +136,9 @@ export class AgentTab {
   private rawBtn = h("button", { class: "toggle", title: "Show the raw driver event log" }, "Raw log");
   private tools = new Map<string, HTMLElement>();
   private gates = new Map<string, HTMLElement>();
+  /** The model start line of each tick (`model_loading` repeats while it loads: one line,
+   *  updated in place, also when the stored transcript is replayed). */
+  private loadingLines = new Map<string, HTMLElement>();
   private stderrGroup: { el: HTMLElement; body: HTMLElement; n: number } | null = null;
   private off: () => void;
   readonly context: ContextStrip;
@@ -190,7 +193,7 @@ export class AgentTab {
     const state = runState(r);
     // Stopped by request reuses the done chip colours: a clean end, not a failure.
     this.chip.className = `chip chip-${state === "stopped" ? "done" : state}`;
-    const text = r.gate ? "waiting for you" : r.running ? "running" : state === "stopped" ? `stopped · exit ${r.exitCode ?? "(signal)"}` : `exited ${r.exitCode ?? "(signal)"}`;
+    const text = r.gate ? "waiting for you" : r.running ? (r.loading ? `loading ${r.loading.model}…` : "running") : state === "stopped" ? `stopped · exit ${r.exitCode ?? "(signal)"}` : `exited ${r.exitCode ?? "(signal)"}`;
     // The chip updates in place on every run event: the mark is rebuilt on a state change only,
     // and then the mark and the label crossfade in (ADR point 5; not on the first render).
     if (this.chip.dataset.state !== state) {
@@ -304,6 +307,8 @@ export class AgentTab {
         const cls = ev.level === "error" ? "ag-err" : ev.level === "warn" ? "ag-warn" : "ag-dim";
         return this.append(h("div", { class: `tr-line ${cls}` }, String(ev.message ?? "")), live);
       }
+      case "model_loading":
+        return this.modelLoading(ev, live);
       case "run_end":
         this.syncGates();
         return this.card(
@@ -417,6 +422,25 @@ export class AgentTab {
   /** `queue_state` (driver protocol 1.2.0) as a card: the event's own status mark, `cursor + 1
    *  of total` and the current plan (ADR point 6). Built from the event, not from run.queue,
    *  which already holds the newest state: each card records the queue as it was then. */
+  /** Driver protocol 1.6.0: a stopped local model starting before the tick's agent runs. */
+  private modelLoading(ev: Ev, live: boolean) {
+    const l = modelLoading(ev);
+    if (!l) return this.append(h("div", { class: "tr-line ag-dim mono" }, JSON.stringify(ev)), live);
+    const key = `${l.tick}:${l.model}`;
+    const cls = `tr-line tr-loading ${l.phase === "failed" ? "ag-err" : l.phase === "ready" ? "ag-dim" : "ag-warn"}`;
+    const text = modelLoadingText(l);
+    const el = this.loadingLines.get(key);
+    if (el && el.isConnected !== false) {
+      el.className = cls;
+      el.dataset.phase = l.phase;
+      el.textContent = text;
+      return;
+    }
+    const line = h("div", { class: cls, "data-phase": l.phase, title: "agent-kit is starting this local model before the tick (driver protocol 1.6.0 model_loading)" }, text);
+    this.loadingLines.set(key, line);
+    this.append(line, live);
+  }
+
   private queueCard(ev: Ev, live: boolean) {
     const q = queueState(ev);
     if (!q) return this.append(h("div", { class: "tr-line ag-dim mono" }, JSON.stringify(ev)), live);
