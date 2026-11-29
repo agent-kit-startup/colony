@@ -4,7 +4,7 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, type BackendChoice, errText, h } from "./api";
 import { type Gate, type Run, runs } from "./runs";
-import { preanswerSetting } from "./resolver";
+import { noteProblem, preanswerSetting } from "./resolver";
 import { parseBudget } from "./usage";
 
 /**
@@ -17,6 +17,53 @@ const ENGINE_LABELS: Record<string, string> = {
   openrouter: "OpenRouter",
 };
 
+/** The key handling the run dialog shares: the fields of a KeyboardEvent it reads. */
+export interface DialogKey { key: string; ctrlKey?: boolean; metaKey?: boolean; isComposing?: boolean }
+
+/**
+ * What a key does in the run dialog, `tag` being the focused element's tag name. Escape
+ * cancels. Enter starts from a text field or a picker; in the multi-line Note it adds a line
+ * and Ctrl+Enter (Cmd+Enter) starts; on a focused button it stays that button's own click
+ * (Start starts, Cancel cancels), so one Enter never starts twice.
+ */
+export function dialogKey(ev: DialogKey, tag: string): "start" | "cancel" | null {
+  if (ev.isComposing) return null;
+  if (ev.key === "Escape") return "cancel";
+  if (ev.key !== "Enter") return null;
+  const t = tag.toUpperCase();
+  if (t === "BUTTON" || t === "A") return null;
+  if (t === "TEXTAREA") return ev.ctrlKey || ev.metaKey ? "start" : null;
+  return "start";
+}
+
+/**
+ * Why the queue dialog's Note cannot go to `run-plan-all --note`, or null when it can. The
+ * relaunch needs one (it is the point of the relaunch); Run queue takes it optionally.
+ */
+export function queueNoteProblem(note: string, required: boolean): string | null {
+  if (!note.trim()) return required ? "The resolution note is empty: write what you did about each gate, or cancel" : null;
+  return noteProblem(note);
+}
+
+/** What the queue dialog starts with (read when Start is pressed, not when it opens). */
+export interface QueueStart { backend: string; model?: string; note?: string }
+
+/** The queue lightbox (Run queue, Relaunch with resolution) over the shared run dialog. */
+export interface QueueDialog {
+  /** `queue`: Run queue. `relaunch`: Relaunch with resolution (the note is required). */
+  kind: "queue" | "relaunch";
+  /** What the run does: resume or propose, driver run or terminal tab, never /git-prod. */
+  lines: string[];
+  /** The Note field: its prefill, or why it is off (`off`: shown disabled with the reason);
+   *  null leaves the field out (the reason is then one of `lines`). */
+  note: { value: string; off?: string } | null;
+  onStart: (o: QueueStart) => unknown;
+  onCancel?: () => void;
+}
+
+const KEYS_HINT = "Enter starts \u00b7 Esc or a click outside cancels";
+const NOTE_KEYS_HINT = "Enter adds a line in the note, Ctrl+Enter starts \u00b7 Esc or a click outside cancels";
+
 export class RunControls {
   readonly backend: HTMLSelectElement;
   readonly ticks: HTMLInputElement;
@@ -24,6 +71,9 @@ export class RunControls {
   readonly model: HTMLInputElement;
   readonly note: HTMLElement;
   readonly el: HTMLElement;
+  /** The Ticks and On limit fields: the run-plan dialog only (run-plan-all has neither). */
+  private tickField: HTMLElement;
+  private limitField: HTMLElement;
   private choices: BackendChoice[] = [];
   /** The engine was picked in Colony (picker change or remembered for the folder). */
   private explicit = false;
@@ -34,12 +84,14 @@ export class RunControls {
     this.model = h("input", { type: "text", placeholder: "default model", title: "Optional model id (--model), remembered for this folder", class: "model" });
     this.note = h("span", { class: "hint run-note" });
     this.ticks = h("input", { type: "number", min: "1", max: "200", value: "10", title: "Max ticks", class: "num" });
+    this.tickField = h("label", {}, h("span", { class: "dim" }, "Ticks"), this.ticks);
+    this.limitField = h("label", {}, h("span", { class: "dim" }, "On limit"), this.onLimit);
     this.el = h(
       "div",
       { class: "engine-bar" },
       h("label", {}, h("span", { class: "dim" }, "Engine"), this.backend),
-      h("label", {}, h("span", { class: "dim" }, "Ticks"), this.ticks),
-      h("label", {}, h("span", { class: "dim" }, "On limit"), this.onLimit),
+      this.tickField,
+      this.limitField,
       h("label", {}, h("span", { class: "dim" }, "Model"), this.model),
     );
     this.setChoices([]);
@@ -145,44 +197,149 @@ export class RunControls {
    * still opens (the engine also picks the vendor CLI of Open interactive) but Start is off.
    */
   openDialog(o: { plan: string; onStarted?: (run: Run | undefined) => void }) {
+    this.dialog({
+      kind: "plan",
+      title: "Run plan",
+      lines: [o.plan ? `Runs the HANDOFF plan ${o.plan}. Each tick may run /git-staging; it never runs /git-prod.` : "HANDOFF names no active plan: agent-kit run-plan would stop with \u201cno active plan\u201d. The engine below still picks the CLI of Open interactive."],
+      startLabel: "Start run",
+      startTitle: "agent-kit run-plan --events ndjson on the active plan; the run opens as a tab with its transcript and gates",
+      cancelLabel: o.plan ? "Cancel" : "Close",
+      blocked: () => (o.plan ? null : "no active plan"),
+      onStart: async () => {
+        // Start first, then tell the caller: inside `o.onStarted?.(…)` the argument is not
+        // evaluated when there is no callback, so the run would never start.
+        const run = await this.start();
+        o.onStarted?.(run);
+      },
+    });
+  }
+
+  /**
+   * The queue lightbox: the same run dialog and engine form for `agent-kit run-plan-all`
+   * (Run queue, Relaunch with resolution), with only the fields run-plan-all honours:
+   * Engine, Model and the resolution note (`--note`). No Ticks (one session) and no On
+   * limit (agent_start refuses it for the queue). Start hands the form's values to
+   * `onStart`, read when it is pressed.
+   */
+  openQueueDialog(q: QueueDialog) {
+    const relaunch = q.kind === "relaunch";
+    const extra: HTMLElement[] = [];
+    let noteIn: HTMLTextAreaElement | null = null;
+    const problemEl = h("div", { class: "hint warn run-problem" });
+    if (q.note) {
+      noteIn = h("textarea", {
+        class: "run-queue-note",
+        rows: relaunch ? "7" : "3",
+        spellcheck: "false",
+        "aria-label": "Resolution note",
+        placeholder: relaunch ? "Your resolution note: what you did about each gate." : "Optional: context for the session (run-plan-all --note), never a gate answer.",
+        title: "agent-kit run-plan-all --note: operator context after the command text, never a gate answer (a HITL_GATE: / HITL_REPLY: line is refused)",
+      }) as HTMLTextAreaElement;
+      noteIn.value = q.note.value;
+      if (q.note.off) noteIn.disabled = true;
+      extra.push(h("label", { class: "run-field" }, h("span", { class: "dim" }, relaunch ? "Resolution note (run-plan-all --note)" : "Note (run-plan-all --note, optional)"), noteIn));
+      if (q.note.off) extra.push(h("div", { class: "hint" }, q.note.off));
+    }
+    extra.push(problemEl);
+    const note = () => (noteIn && !noteIn.disabled ? noteIn.value : "");
+    const blocked = () => (noteIn && !noteIn.disabled ? queueNoteProblem(noteIn.value, relaunch) : null);
+    this.dialog({
+      kind: q.kind,
+      title: relaunch ? "Relaunch with resolution" : "Run queue",
+      lines: q.lines,
+      extra,
+      noteIn,
+      problemEl,
+      startLabel: relaunch ? "Relaunch queue" : "Start queue",
+      startTitle: "agent-kit run-plan-all with the engine and model below; every gate still waits for you",
+      cancelLabel: "Cancel",
+      blocked,
+      onStart: () => {
+        const n = note().trim();
+        return q.onStart({ backend: this.backend.value, model: this.model.value.trim() || undefined, note: n || undefined });
+      },
+      onCancel: q.onCancel,
+    });
+  }
+
+  /** The one run dialog both forms open (`#run-dialog`; a new one replaces the old). */
+  private dialog(o: {
+    kind: "plan" | "queue" | "relaunch";
+    title: string;
+    lines: string[];
+    extra?: HTMLElement[];
+    noteIn?: HTMLTextAreaElement | null;
+    problemEl?: HTMLElement;
+    startLabel: string;
+    startTitle: string;
+    cancelLabel: string;
+    /** Why Start is off right now, or null. Re-read as the note changes. */
+    blocked: () => string | null;
+    onStart: () => unknown;
+    onCancel?: () => void;
+  }) {
     document.getElementById("run-dialog")?.remove();
+    const queue = o.kind !== "plan";
+    this.tickField.hidden = queue;
+    this.limitField.hidden = queue;
+    let done = false;
     const close = () => {
+      done = true;
       overlay.remove();
       window.removeEventListener("keydown", onKey, true);
     };
+    const cancel = () => {
+      if (done) return;
+      close();
+      o.onCancel?.();
+    };
+    const go = () => {
+      if (done || start.disabled) return;
+      close();
+      void o.onStart();
+    };
     const onKey = (ev: KeyboardEvent) => {
-      // Removed from outside (a folder switch): drop the listener too.
-      if (!overlay.isConnected) return window.removeEventListener("keydown", onKey, true);
-      if (ev.key !== "Escape") return;
+      // Removed from outside (a folder switch, another dialog): drop the listener too.
+      if (!document.body.contains(overlay)) return window.removeEventListener("keydown", onKey, true);
+      // The focused field's tag when it is inside the dialog (a key sent to the window or
+      // the document has no tag: Enter then starts, Escape cancels).
+      const target = ev.target as HTMLElement | null;
+      const tag = typeof target?.tagName === "string" && overlay.contains(target) ? target.tagName : "";
+      const act = dialogKey(ev, tag);
+      if (!act) return;
       ev.preventDefault();
       ev.stopPropagation();
-      close();
+      act === "start" ? go() : cancel();
     };
-    const start = h("button", { class: "primary", "data-act": "run-start", title: "agent-kit run-plan --events ndjson on the active plan; the run opens as a tab with its transcript and gates" }, "Start run");
-    start.disabled = !o.plan;
-    start.addEventListener("click", async () => {
-      close();
-      // Start first, then tell the caller: inside `o.onStarted?.(…)` the argument is not
-      // evaluated when there is no callback, so the run would never start.
-      const run = await this.start();
-      o.onStarted?.(run);
-    });
-    const cancel = h("button", { "data-act": "run-cancel" }, o.plan ? "Cancel" : "Close");
-    cancel.addEventListener("click", close);
+    const start = h("button", { class: "primary", "data-act": "run-start", title: o.startTitle }, o.startLabel);
+    start.addEventListener("click", go);
+    const cancelBtn = h("button", { "data-act": "run-cancel" }, o.cancelLabel);
+    cancelBtn.addEventListener("click", cancel);
+    const check = () => {
+      const why = o.blocked();
+      start.disabled = !!why;
+      if (o.problemEl) {
+        o.problemEl.textContent = o.noteIn && why ? why : "";
+        o.problemEl.hidden = !o.problemEl.textContent;
+      }
+    };
+    o.noteIn?.addEventListener("input", check);
+    check();
     const box = h(
       "div",
-      { class: "engine-box run-box", role: "dialog", "aria-modal": "true", "aria-label": "Run plan" },
-      h("strong", {}, "Run plan"),
-      h("div", { class: "dim small", title: o.plan }, o.plan ? `Runs the HANDOFF plan ${o.plan}. Each tick may run /git-staging; it never runs /git-prod.` : "HANDOFF names no active plan: agent-kit run-plan would stop with \u201cno active plan\u201d. The engine below still picks the CLI of Open interactive."),
+      { class: "engine-box run-box", role: "dialog", "aria-modal": "true", "aria-label": o.title },
+      h("strong", {}, o.title),
+      ...o.lines.map((l) => h("div", { class: "dim small run-line", title: l }, l)),
       this.el,
       this.note,
-      h("div", { class: "engine-actions" }, start, cancel),
+      ...(o.extra ?? []),
+      h("div", { class: "engine-actions" }, start, cancelBtn, h("span", { class: "hint run-keys" }, o.noteIn && !o.noteIn.disabled ? NOTE_KEYS_HINT : KEYS_HINT)),
     );
-    const overlay = h("div", { id: "run-dialog" }, box);
-    overlay.addEventListener("click", (ev) => ev.target === overlay && close());
+    const overlay = h("div", { id: "run-dialog", "data-kind": o.kind }, box);
+    overlay.addEventListener("click", (ev) => ev.target === overlay && cancel());
     window.addEventListener("keydown", onKey, true);
     document.body.append(overlay);
-    (o.plan ? start : this.backend).focus();
+    (start.disabled ? (o.noteIn && !o.noteIn.disabled ? o.noteIn : this.backend) : start).focus();
   }
 
   async startElsewhere() {
