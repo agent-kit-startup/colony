@@ -41,6 +41,40 @@ export interface Gate { runId: number; askId: string; labels: string[]; line: st
 export interface QueueState { cursor: number | null; total: number; current: string | null; status: string | null }
 
 /** `queue_state` / `run_start.queue` fields, or null when the event carries none. */
+/** A `model_loading` event (driver protocol 1.6.0): the `local` backend starting a stopped
+ *  model before the tick's agent runs; `loading` repeats every few seconds. */
+export interface ModelLoading { tick: number; model: string; phase: "starting" | "loading" | "ready" | "failed"; elapsedMs: number; detail: string }
+
+const LOADING_PHASES = ["starting", "loading", "ready", "failed"] as const;
+
+/** The event's fields, or null when it does not have the 1.6.0 shape (shown raw then). */
+export function modelLoading(ev: Ev): ModelLoading | null {
+  if (ev?.type !== "model_loading" || typeof ev.model !== "string" || !ev.model) return null;
+  const phase = (LOADING_PHASES as readonly string[]).includes(ev.phase) ? (ev.phase as ModelLoading["phase"]) : null;
+  if (!phase) return null;
+  const ms = Number(ev.elapsedMs);
+  return { tick: Number(ev.tick) || 0, model: ev.model, phase, elapsedMs: Number.isFinite(ms) && ms > 0 ? ms : 0, detail: typeof ev.detail === "string" ? ev.detail : "" };
+}
+
+/** Whole seconds, for the loading line. */
+function secs(ms: number): string {
+  return `${Math.round(ms / 1000)} s`;
+}
+
+/** The one line a model start shows (the transcript updates it in place, the raw log appends). */
+export function modelLoadingText(l: ModelLoading): string {
+  switch (l.phase) {
+    case "starting":
+      return `Starting ${l.model}…`;
+    case "loading":
+      return `Loading ${l.model}… ${secs(l.elapsedMs)}`;
+    case "ready":
+      return `${l.model} ready after ${secs(l.elapsedMs)}`;
+    case "failed":
+      return `${l.model} failed to start after ${secs(l.elapsedMs)}${l.detail ? `: ${l.detail}` : ""} (no other engine takes over)`;
+  }
+}
+
 export function queueState(v: unknown): QueueState | null {
   if (!v || typeof v !== "object") return null;
   const q = v as Ev;
@@ -84,6 +118,9 @@ export interface Run {
   /** Tokens so far: the sum of `tick_end.usage`, replaced by `run_end.usage` when it
    *  arrives; null while nothing was reported (always null below 1.3.0). */
   usage: TokenUsage | null;
+  /** A local model being started for the current tick (driver protocol 1.6.0 `model_loading`,
+   *  phase starting or loading); null once it is ready, failed, or the agent speaks. */
+  loading?: ModelLoading | null;
 }
 
 export type RunChange =
@@ -202,6 +239,7 @@ class RunStore {
       stopRequested: false,
       usageSupported: false,
       usage: null,
+      loading: null,
     };
     this.runs.set(run.id, run);
     this.emit({ kind: "state", run });
@@ -301,6 +339,7 @@ class RunStore {
     if (m.kind === "exit") {
       run.running = false;
       run.exitCode = m.code;
+      run.loading = null;
       if (run.gate) this.setGate(run, null);
       this.item(run, { kind: "exit", code: m.code });
       this.row(run, `process exited ${m.code ?? "(signal)"}`, "ag-dim");
@@ -319,7 +358,15 @@ class RunStore {
     this.item(run, { kind: "ev", ev });
   }
 
+  /** The model start is over (the agent spoke, the tick or the run ended). */
+  private loaded(run: Run) {
+    if (!run.loading) return;
+    run.loading = null;
+    this.emit({ kind: "state", run });
+  }
+
   private apply(run: Run, ev: Ev, line: string) {
+    if (ev.type === "agent_event" || ev.type === "tick_end" || ev.type === "run_end") this.loaded(run);
     switch (ev.type) {
       case "run_start":
         run.protocol = String(ev.protocol ?? "");
@@ -396,6 +443,13 @@ class RunStore {
       }
       case "log":
         return this.row(run, String(ev.message ?? ""), ev.level === "error" ? "ag-err" : ev.level === "warn" ? "ag-warn" : "ag-dim");
+      case "model_loading": {
+        const l = modelLoading(ev);
+        if (!l) return this.row(run, line, "ag-dim");
+        run.loading = l.phase === "starting" || l.phase === "loading" ? l : null;
+        this.emit({ kind: "state", run });
+        return this.row(run, modelLoadingText(l), l.phase === "failed" ? "ag-err" : "ag-dim");
+      }
       case "run_end":
         run.reason = typeof ev.reason === "string" ? ev.reason : "";
         if (run.gate) this.setGate(run, null);

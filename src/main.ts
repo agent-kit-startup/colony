@@ -2413,7 +2413,7 @@ let smokeDryRun = false;
 const controls = new RunControls(status);
 const host: DriverChatHost = {
   status,
-  engine: () => controls.backend.value,
+  engine: () => controls.selection().backend,
   relaunchQueue: async (note) => {
     if (!workspace) return status("Open a folder first");
     // A note needs the queue as a driver run (an engine with `queue gates` has it).
@@ -2528,7 +2528,9 @@ const host: DriverChatHost = {
   },
   interactive: async (prompt, why, o) => {
     if (!workspace) return status("Open a folder first");
-    const engine = controls.backend.value;
+    // A local model opens pi on it (vendor.rs `local_interactive`); other engines their CLI.
+    const sel = controls.selection();
+    const engine = sel.backend;
     // Run with context (ADR 2026-10-22 amend 2026-11-16, decision 3): the click is the intent.
     // Production and project rows confirm first, whatever the caller passed.
     if (prompt && needsConfirm(prompt, o?.project)) {
@@ -2538,7 +2540,7 @@ const host: DriverChatHost = {
       if (!ok) return status("Agent not opened");
     }
     try {
-      const l = await api.termLaunch({ kind: "interactive", engine, model: controls.model.value.trim(), prompt });
+      const l = await api.termLaunch({ kind: "interactive", engine, model: sel.model ?? "", prompt });
       if (l.note) status(l.note);
       const vendor = l.label.split(" ")[0];
       return openTermTab(l.argv, l.label, `${l.argv.join(" ")}\n(the vendor CLI, unmodified, on your login; Colony passes no credentials)`, "terminals", { kind: "interactive", plan: promptPlan(prompt), backend: vendor, engine: vendor });
@@ -3416,10 +3418,12 @@ snapshot.on((why) => {
   }
 });
 setInterval(renderFeed, 5000);
-// Back from the agent or a terminal elsewhere: the readiness report may have changed.
+// Back from the agent or a terminal elsewhere: the readiness report may have changed, and a
+// local model may have been set up or removed (the engine picker re-reads agent-kit models).
 window.addEventListener("focus", () => {
   void readiness.load(2000);
   tree.refreshMarks(); // a commit or an edit made in another program
+  controls.refreshChoices();
 });
 
 // ---- quick open ------------------------------------------------------------------------
@@ -5973,7 +5977,7 @@ async function runSmoke(root: string, info: StartupInfo, bootLayout: LayoutSetti
         panelRefused = !!relaunchBtn?.disabled && !!dc?.querySelector<HTMLElement>(".dc-problem")?.textContent?.includes("never a gate answer");
       }
       const runsBefore = runs.list().length;
-      const backendRefusal = await runs.start({ backend: controls.backend.value, maxTicks: 1, command: "run-plan-all", note: forged }).then(
+      const backendRefusal = await runs.start({ backend: controls.selection().backend, maxTicks: 1, command: "run-plan-all", note: forged }).then(
         (r) => `started run #${r.id}`,
         (e) => errText(e),
       );
@@ -6185,6 +6189,77 @@ async function runSmoke(root: string, info: StartupInfo, bootLayout: LayoutSetti
       await log("interactive-tab", "argv" in l && /\/claude$/.test(l.argv[0]), { resolved: l, spawned: false, why: "the smoke never starts a real vendor session" });
     }
     await smokeLive({ root, fixture, planFile, runId: run.id, log, wait, until, view, shot, host, activeTab: () => activeTab, closeTab, openInEditor, picker: controls.backend });
+    // After smokeLive: its agent-runs-driver step reads the first run in the Agent runs card,
+    // which lists the newest 8 launches only.
+    if (fixture) {
+      // Local models (driver protocol 1.6.0; the fake's `models --json` and `run-plan
+      // --backend local`): the picker lists each model with its state, a local pick hides
+      // Model and On limit and is remembered as backend local + localModel, the run starts
+      // `--backend local --model <id>` with no --on-limit, and its model_loading events read
+      // as one loading line in the transcript and "loading …" on the run chip. No file written.
+      controls.refreshChoices();
+      const localOpts = () => [...controls.backend.querySelectorAll("option")].filter((o) => o.value.startsWith("local:")).map((o) => ({ value: o.value, text: o.textContent ?? "", disabled: o.disabled }));
+      await until(() => localOpts().length >= 4, 10000);
+      const lo = localOpts();
+      const loText = (v: string) => lo.find((o) => o.value === v);
+      const listed =
+        loText("local:omarchy:smoke-qwen")?.text === "Local · Smoke Qwen 27B (Omarchy, running)" &&
+        loText("local:omarchy:smoke-gemma")?.text === "Local · Smoke Gemma 12B (Omarchy, stopped, starts on run)" &&
+        loText("local:omarchy:smoke-inkling")?.text === "Local · Smoke Inkling (Omarchy, doesn't fit: Not enough memory)" &&
+        !!loText("local:omarchy:smoke-inkling")?.disabled &&
+        loText("local:ollama:smoke-llama:8b")?.text === "Local · smoke-llama:8b (Ollama, running)" &&
+        ![...controls.onLimit.querySelectorAll("option")].some((o) => o.value.startsWith("local"));
+      const modelBefore = (await api.settingsWorkspace()).model;
+      pick(controls.backend, "local:omarchy:smoke-gemma");
+      await wait(300);
+      const lRemembered = await api.settingsWorkspace();
+      showTab("mission");
+      const lBefore = new Set(runs.runs.keys());
+      $("top-actions").querySelector<HTMLButtonElement>('[data-cmd="run-plan"]')?.click();
+      const lDialog = await until(() => !!document.querySelector('#run-dialog [data-act="run-start"]'), 3000);
+      const lFields = [...document.querySelectorAll<HTMLElement>("#run-dialog .engine-bar > label")].filter((l) => !l.hidden).map((l) => l.firstElementChild?.textContent ?? "").join(",");
+      document.querySelector<HTMLButtonElement>('#run-dialog [data-act="run-start"]')?.click();
+      await until(() => runs.list().some((r) => !lBefore.has(r.id)), 10000);
+      const lRun = runs.list().find((r) => !lBefore.has(r.id));
+      let chipLoading = "";
+      if (lRun) {
+        await until(() => lRun.loading?.phase === "loading" || !lRun.running, 8000);
+        await wait(150);
+        chipLoading = view(`run:${lRun.id}`).querySelector(".chip")?.textContent ?? "";
+        await until(() => !lRun.running, 15000);
+      }
+      const lView = lRun ? view(`run:${lRun.id}`) : null;
+      const lLines = [...(lView?.querySelectorAll<HTMLElement>(".tr-loading") ?? [])];
+      const lArgs = lRun?.rows.find((x) => x.text.startsWith("fixture local args: "))?.text ?? "";
+      const lr = {
+        listed,
+        options: lo.map((o) => `${o.text}${o.disabled ? " [off]" : ""}`),
+        remembered: { backend: lRemembered.backend, localModel: lRemembered.localModel, model: lRemembered.model },
+        dialog: lDialog,
+        fields: lFields,
+        args: lArgs,
+        cmd: lRun?.cmd ?? null,
+        chipLoading,
+        loadingLines: lLines.map((l) => `${l.dataset.phase}: ${l.textContent}`),
+        exit: lRun?.exitCode,
+        meta: controls.engineText(),
+      };
+      await log(
+        "local-models",
+        listed && lr.remembered.backend === "local" && lr.remembered.localModel === "omarchy:smoke-gemma" && lr.remembered.model === modelBefore && lFields === "Engine,Ticks" && lArgs === "fixture local args: backend=local model=omarchy:smoke-gemma on-limit=none" && chipLoading.includes("loading omarchy:smoke-gemma") && lLines.length === 1 && lLines[0].dataset.phase === "ready" && lRun?.exitCode === 0 && lr.meta === "Local · Smoke Gemma 12B",
+        lr,
+      );
+      if (lRun) await closeTab(`run:${lRun.id}`);
+      // Open interactive on a local model resolves pi through omarchy-agent for an Omarchy
+      // model (argv only: the smoke never starts it) and is refused for Ollama; neither ever
+      // resolves claude or codex.
+      const li = await api.termLaunch({ kind: "interactive", engine: "local", model: "omarchy:smoke-qwen" }).then((x) => ({ argv: x.argv, label: x.label }), (e) => ({ error: errText(e) }));
+      const lo2 = await api.termLaunch({ kind: "interactive", engine: "local", model: "ollama:smoke-llama:8b" }).then((x) => ({ argv: x.argv, label: x.label }), (e) => ({ error: errText(e) }));
+      const liOk = "argv" in li ? /\/omarchy-agent$/.test(li.argv[0]) && li.argv.slice(1).join(" ") === "--inline --local-model smoke-qwen" : li.error.includes("omarchy-agent not found");
+      await log("local-interactive", liOk && "error" in lo2 && lo2.error.includes("only an Omarchy model") && !JSON.stringify([li, lo2]).match(/claude|codex/), { omarchy: li, ollama: lo2 });
+      pick(controls.backend, "claude");
+      await wait(300);
+    }
     await terminals.create(); // a fresh shell tab: earlier steps may have closed the active one
     await chatSmoke({ root, fixture, log, wait, until, view, shot, showTab, term: (line) => terminals.sendToActive(line), activeTab: () => activeTab, tabLabel: (id) => tabs.get(id)?.label ?? "", termCount: () => centerTerms.size, closeTab });
     // The Explorer git workbench last: its fixture adds commits and a merge to the scratch repo.

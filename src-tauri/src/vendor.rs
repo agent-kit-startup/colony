@@ -234,7 +234,8 @@ fn plan(kind: &str, engine: &str, model: Option<&str>, prompt: Option<&str>, res
 fn plan_in(kind: &str, engine: &str, model: Option<&str>, prompt: Option<&str>, resume: Option<&str>, dry_run: bool, project: &[String], find: &dyn Fn(&str) -> Option<String>) -> Result<TermLaunch, String> {
     let model = model.map(str::trim).filter(|m| !m.is_empty());
     if let Some(m) = model {
-        if !agent::valid_model(m) {
+        let ok = if engine == "local" { agent::valid_local_model(m) } else { agent::valid_model(m) };
+        if !ok {
             return Err(format!("Not a model id: {m}"));
         }
     }
@@ -257,6 +258,9 @@ fn plan_in(kind: &str, engine: &str, model: Option<&str>, prompt: Option<&str>, 
                 if prompt.is_some() || engine != "claude" {
                     return Err("Resume opens claude with the session alone (no prompt, no other engine)".into());
                 }
+            }
+            if engine == "local" {
+                return local_interactive(model, prompt, resume.is_some(), find);
             }
             let (name, bin, note) = vendor_for(engine, find)?;
             let mut argv = vec![bin.clone()];
@@ -298,12 +302,40 @@ fn plan_in(kind: &str, engine: &str, model: Option<&str>, prompt: Option<&str>, 
     }
 }
 
+/// Open interactive on a local model: pi on it, the way Omarchy opens it. An Omarchy model
+/// (`omarchy:<recipe>`) opens with `omarchy-agent --inline --local-model <recipe>` in the tab:
+/// Omarchy starts a stopped model there (`omarchy-models-warmup`) and points pi at it through
+/// its own launch-time overlay, never by editing pi's config, and Colony writes nothing.
+/// Another source (Ollama, LM Studio, llama.cpp) would need a pi provider extension written
+/// somewhere, so it does not open here: it runs through Run plan and Run queue only. Never
+/// falls back to claude or codex: a local choice never opens a paid vendor CLI.
+fn local_interactive(model: Option<&str>, prompt: Option<&str>, resume: bool, find: &dyn Fn(&str) -> Option<String>) -> Result<TermLaunch, String> {
+    if resume {
+        return Err("Resume opens claude with the session alone (no prompt, no other engine)".into());
+    }
+    let model = model.ok_or("Pick a local model in the engine picker first")?;
+    let Some(recipe) = model.strip_prefix("omarchy:").filter(|r| !r.is_empty() && !r.starts_with('-') && r.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))) else {
+        return Err(format!("Open interactive on {model}: only an Omarchy model opens in pi from Colony (omarchy-agent --local-model); run this one with Run plan or Run queue"));
+    };
+    let bin = find("omarchy-agent").ok_or("omarchy-agent not found on PATH: Open interactive on a local model needs Omarchy")?;
+    let mut argv = vec![bin.clone(), "--inline".to_string(), "--local-model".to_string(), recipe.to_string()];
+    if let Some(p) = prompt {
+        argv.extend(["--prompt".to_string(), p.to_string()]);
+    }
+    let label = match prompt {
+        Some(p) => format!("pi /{}", prompt_name(p)),
+        None => format!("pi · {recipe}"),
+    };
+    Ok(TermLaunch { argv, label, bin, note: format!("pi on the local model {recipe} through omarchy-agent (a stopped model starts first in this tab)") })
+}
+
 fn find_real(name: &str) -> Option<String> {
     let found = match name {
         "agent-kit" => crate::engine::kit_command().ok().map(|k| k.program),
         "agent-kit-entry" => crate::engine::kit_command().ok().and_then(|k| k.args.into_iter().next()),
         "claude" => tools::find_bin("claude", Some("COLONY_CLAUDE_BIN")),
         "codex" => tools::find_bin("codex", Some("COLONY_CODEX_BIN")),
+        "omarchy-agent" => tools::find_bin("omarchy-agent", None),
         _ => None,
     };
     found.map(|p| p.display().to_string())
@@ -537,6 +569,35 @@ mod tests {
         assert_eq!(l.argv, vec!["/bin/claude", "/git-prod 5bcf474"]);
         assert!(plan("interactive", "claude", None, Some("/backlog-add a\u{1b}b"), None, false, &find).is_err());
         assert!(plan("interactive", "claude", None, Some("/agent-kit"), None, false, &find).is_err());
+    }
+
+    /// Open interactive on a local model: an Omarchy model opens pi through omarchy-agent in
+    /// the tab (`--inline`, never a separate window); any other source is refused, and a
+    /// local choice never falls back to claude or codex.
+    #[test]
+    fn local_interactive_argv() {
+        let omarchy = |name: &str| match name {
+            "omarchy-agent" => Some("/usr/bin/omarchy-agent".to_string()),
+            other => find(other),
+        };
+        let l = plan("interactive", "local", Some("omarchy:qwen3.8-27b-gufo"), None, None, false, &omarchy).unwrap();
+        assert_eq!(l.argv, vec!["/usr/bin/omarchy-agent", "--inline", "--local-model", "qwen3.8-27b-gufo"]);
+        assert_eq!(l.label, "pi · qwen3.8-27b-gufo");
+        assert_eq!(l.bin, "/usr/bin/omarchy-agent");
+        let l = plan("interactive", "local", Some("omarchy:qwen3.8-27b-gufo"), Some("/run-plan demo.plan.md"), None, false, &omarchy).unwrap();
+        assert_eq!(l.argv, vec!["/usr/bin/omarchy-agent", "--inline", "--local-model", "qwen3.8-27b-gufo", "--prompt", "/run-plan demo.plan.md"]);
+        assert_eq!(l.label, "pi /run-plan");
+        // Ollama (and LM Studio, llama.cpp) would need a pi provider written somewhere: refused.
+        let e = plan("interactive", "local", Some("ollama:llama3.1:8b"), None, None, false, &omarchy).unwrap_err();
+        assert!(e.contains("only an Omarchy model") && e.contains("Run plan"), "{e}");
+        // No model, no omarchy-agent, a resume, a bad id, a bad prompt: refused, never claude.
+        assert!(plan("interactive", "local", None, None, None, false, &omarchy).unwrap_err().contains("Pick a local model"));
+        assert!(plan("interactive", "local", Some("omarchy:qwen"), None, None, false, &find).unwrap_err().contains("omarchy-agent not found"));
+        assert!(plan("interactive", "local", Some("omarchy:qwen"), None, Some("0b5c3a52-1f6e-4c1a-9d1e-6a2f3b4c5d6e"), false, &omarchy).is_err());
+        for bad in ["omarchy:--help", "omarchy:", "omarchy:a b", "omarchy:a/b", "-x:y"] {
+            assert!(plan("interactive", "local", Some(bad), None, None, false, &omarchy).is_err(), "{bad}");
+        }
+        assert!(plan("interactive", "local", Some("omarchy:qwen"), Some("/agent-kit"), None, false, &omarchy).is_err());
     }
 
     #[test]

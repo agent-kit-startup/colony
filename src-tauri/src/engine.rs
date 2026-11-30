@@ -45,7 +45,10 @@ pub const DRIVER_PROTOCOL_MAJOR: u64 = 1;
 /// the driver chat never pre-answers a gate on them. 1.5.0 adds the inbound `stop_after_tick`
 /// message (the run ends after the current tick, `run_end.reason` "stopped by request");
 /// older engines still install, and a Stop with no open gate on them falls back to Kill.
-pub const ENGINE_PROTOCOL_RANGE: &str = ">=1.2.0, <1.6.0";
+/// 1.6.0 adds the `local` backend (a model on this machine through pi), `agent-kit models
+/// --json` and the `model_loading` event; older engines still install, and the engine picker
+/// shows local models as needing a newer engine.
+pub const ENGINE_PROTOCOL_RANGE: &str = ">=1.2.0, <1.7.0";
 /// How many of the newest kit releases the updater looks at for one inside the range.
 const RELEASE_SCAN: usize = 10;
 /// Mission Control snapshot schema major the native views read (`dashboardDataVersion`).
@@ -167,7 +170,7 @@ pub fn supported_text() -> String {
     )
 }
 
-/// The range as people read it: `~1.2` is `1.2.x`, `>=1.2.0, <1.6.0` is `1.2.x-1.5.x`.
+/// The range as people read it: `~1.2` is `1.2.x`, `>=1.2.0, <1.7.0` is `1.2.x-1.6.x`.
 pub fn protocol_range_text() -> String {
     if let Some(v) = ENGINE_PROTOCOL_RANGE.strip_prefix('~') {
         return format!("{v}.x");
@@ -996,12 +999,20 @@ mod tests {
         assert_eq!(engine_info_protocol(&script("kit-junk", "echo not json"), &[]), None);
         assert_eq!(engine_info_protocol(&script("kit-nofield", r#"echo '{"version":"6.3.0"}'"#), &[]), None);
         assert_eq!(engine_info_protocol(&d.join("missing"), &[]), None);
-        // The COLONY_SMOKE kit fixture announces 1.4.0 (policy pre-answer): the queue driver
-        // runs on it and the updater would install it.
+        // The COLONY_SMOKE kit fixture announces 1.6.0 (local backend, `models --json`): the
+        // queue driver runs on it, the picker lists its local models, and the updater would
+        // install it.
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packaging/smoke/fake-agent-kit.sh");
-        let p = engine_info_protocol(Path::new("/bin/sh"), &[fixture]);
-        assert_eq!(p.as_deref(), Some("1.4.0"));
+        let p = engine_info_protocol(Path::new("/bin/sh"), &[fixture.clone()]);
+        assert_eq!(p.as_deref(), Some("1.6.0"));
         assert!(crate::agent::queue_driver(p.as_deref()));
+        assert!(crate::agent::local_supported(p.as_deref()));
+        // Its `models --json` is the kit's schemaVersion 1 list (read-only, writes nothing).
+        let mut cmd = std::process::Command::new("/bin/sh");
+        cmd.arg(&fixture).args(["models", "--json"]);
+        let out = crate::agent::output_within(&mut cmd, std::time::Duration::from_secs(5), 64 * 1024).unwrap();
+        let models = crate::agent::parse_models(&out).unwrap();
+        assert_eq!(models.iter().map(|m| m.state.as_str()).collect::<Vec<_>>(), ["running", "stopped", "not-fit", "running"]);
         assert!(protocol_installable(p.as_deref().unwrap()));
     }
 
@@ -1211,7 +1222,7 @@ mod tests {
         let base = root.join("releases");
         publish(&base, &manifest("6.3.0", "1.2.0", Some("1.6.0")));
         publish(&base, &manifest("6.4.0", "1.2.1", Some("1.6.0")));
-        publish(&base, &manifest("6.5.0", "1.6.0", Some("1.6.0")));
+        publish(&base, &manifest("6.5.0", "1.7.0", Some("1.6.0")));
         publish(&base, &manifest("6.1.0", "1.1.0", Some("1.6.0")));
         publish(&base, &manifest("7.0.0", "2.0.0", Some("1.6.0")));
         let url = format!("file://{}", base.display());
@@ -1229,7 +1240,7 @@ mod tests {
         assert!(!engines.join("7.0.0").exists());
         // Same major, outside the updater range: refused with what to do instead.
         let e = install(&engines, &url, "6.5.0").unwrap_err();
-        assert!(e.contains("driver protocol 1.6.0") && e.contains("1.2.x-1.5.x") && e.contains("update Colony first"), "{e}");
+        assert!(e.contains("driver protocol 1.7.0") && e.contains("1.2.x-1.6.x") && e.contains("update Colony first"), "{e}");
         let e = install(&engines, &url, "6.1.0").unwrap_err();
         assert!(e.contains("install a newer engine version"), "{e}");
         assert!(!engines.join("6.5.0").exists() && !engines.join("6.1.0").exists());
@@ -1400,11 +1411,12 @@ mod tests {
 
     #[test]
     fn updater_range_and_release_pick() {
-        // 1.5.0 (stop_after_tick) is the newest protocol this build reads; 1.2.x engines
-        // still install (their runs show "no usage").
-        assert_eq!(protocol_range_text(), "1.2.x-1.5.x");
-        assert!(protocol_installable("1.2.0") && protocol_installable("1.2.7") && protocol_installable("1.3.0") && protocol_installable("1.3.4") && protocol_installable("1.4.0") && protocol_installable("1.5.0"));
-        assert!(!protocol_installable("1.1.0") && !protocol_installable("1.6.0") && !protocol_installable("2.2.0") && !protocol_installable("x"));
+        // 1.6.0 (local backend, model_loading) is the newest protocol this build reads; 1.2.x
+        // engines still install (their runs show "no usage").
+        assert_eq!(protocol_range_text(), "1.2.x-1.6.x");
+        assert!(protocol_installable("1.2.0") && protocol_installable("1.2.7") && protocol_installable("1.3.0") && protocol_installable("1.3.4") && protocol_installable("1.4.0") && protocol_installable("1.5.0") && protocol_installable("1.6.0") && protocol_installable("1.6.3"));
+        assert!(!protocol_installable("1.1.0") && !protocol_installable("1.7.0") && !protocol_installable("2.2.0") && !protocol_installable("x"));
+        assert!(!protocol_installable("1.6.0-rc.1"), "a pre-release of 1.6.0 never installs");
         assert!(!protocol_installable("1.3.0-rc.1") && !protocol_installable("1.2.0-rc.1"), "pre-releases never install");
 
         let json = r#"[
@@ -1418,8 +1430,8 @@ mod tests {
         let vs = release_versions(json).unwrap();
         assert_eq!(vs.iter().map(|v| v.to_string()).collect::<Vec<_>>(), ["6.10.0", "6.9.0", "6.8.0"]);
 
-        // Newest inside the range wins; a newer release on 1.6 is skipped.
-        let proto = |v: &Version| Some(if v.minor >= 10 { "1.6.0" } else { "1.2.0" }.to_string());
+        // Newest inside the range wins; a newer release on 1.7 is skipped.
+        let proto = |v: &Version| Some(if v.minor >= 10 { "1.7.0" } else { "1.2.0" }.to_string());
         assert_eq!(pick_in_range(&vs, proto).unwrap(), "6.9.0");
         let proto13 = |v: &Version| Some(if v.minor >= 10 { "1.3.0" } else { "1.2.0" }.to_string());
         assert_eq!(pick_in_range(&vs, proto13).unwrap(), "6.10.0");

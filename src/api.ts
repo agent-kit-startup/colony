@@ -108,7 +108,7 @@ export interface FileManagerLaunch { argv: string[]; label: string; source: "set
  *  `tokenBudget`: per-run token budget the run views compare usage with (unset = none).
  *  `preanswer`: ask ids the driver chat answers from the setting (kit ADR 2026-10-26 Amend
  *  2026-10-28; only `context-checkpoint`; unset = none). */
-export interface WorkspaceSettings { backend?: string; onLimit?: string; maxTicks?: number; model?: string; chatModel?: string; offerRelaunch?: boolean; tokenBudget?: number; preanswer?: string[] }
+export interface WorkspaceSettings { backend?: string; onLimit?: string; maxTicks?: number; model?: string; /** The local model of `backend: "local"` (kit id); `model` stays the other engines' model. */ localModel?: string; chatModel?: string; offerRelaunch?: boolean; tokenBudget?: number; preanswer?: string[] }
 /** A command setting (settings.json `editor.command`, `fileManager`): a string split on whitespace, or an argv array. */
 export type CommandSetting = string | string[];
 export interface SettingsInfo { path: string; settings: { editor: { command?: CommandSetting; terminal?: boolean }; fileManager?: CommandSetting; workspaces: Record<string, WorkspaceSettings> } | null; error: string | null }
@@ -121,7 +121,11 @@ export interface ContextConfigField { path: string; label: string; group: string
 /** The open folder's `.cursor/context/config.json` (contextconfig.rs): `text` as on disk, none when missing; `canCreate`: the folder has `.cursor/`. */
 export interface ContextConfigInfo { path: string; exists: boolean; canCreate: boolean; text: string | null; fields: ContextConfigField[] }
 /** `systemDefault`: the desktop's default coding agent (Omarchy `omarchy-default-agent`) is this backend. */
-export interface BackendChoice { id: string; bin: string; available: boolean; note: string; needsEngine: string | null; systemDefault?: boolean }
+/** One engine picker row (agent.rs `agent_backends`). `local` rows (driver protocol 1.6.0) carry
+ *  the model of `agent-kit models --json`: `model` is the kit id (`<source>:<id>`, the run's
+ *  `--model`), `state` is `running`, `stopped` or `not-fit`, `reason` why it cannot run. One
+ *  `local` row without `model` is the placeholder: engine too old (`needsEngine`) or no listing. */
+export interface BackendChoice { id: string; bin: string; available: boolean; note: string; needsEngine: string | null; systemDefault?: boolean; model?: string; label?: string; source?: string; state?: string; reason?: string }
 /** The kit command a driver run runs: the tick loop or the queue runner (driver protocol 1.2.0). */
 export type RunCommand = "run-plan" | "run-plan-all";
 export interface AgentStarted { id: number; cmd: string; root: string; backend: string; command: RunCommand }

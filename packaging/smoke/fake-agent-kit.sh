@@ -16,6 +16,12 @@
 # marker lines, so a canned listing would drift. `conflicts propose` is stubbed (no model,
 # no session): one accepted proposal per hunk, theirs then ours, built from that listing.
 # `promote rules|wait --json` print the kit's JSON shapes and write nothing.
+# `models --json` (driver protocol 1.6.0) prints a fixed local model list in the kit's
+# schemaVersion 1 shape (a running and a stopped Omarchy model, one that does not fit, an
+# Ollama tag) and writes nothing; `engine-info` announces 1.6.0 so the picker lists them.
+# `run-plan --backend local` is the local backend: one tick whose stopped model starts first
+# (`model_loading` starting, loading, loading, ready), then the agent speaks and the run ends;
+# it logs the argv it got (`--model`, `--on-limit`) and writes no file.
 # `run-plan --model smoke-card-*` is the Current mission card branch (driver protocol 1.5.0
 # stop_after_tick; see below) and `--model smoke-motion` the driver motion one (running, gate,
 # running, done): neither writes a file.
@@ -42,6 +48,18 @@ if [ "${1:-}" = conflicts ]; then
       console.log(JSON.stringify({ schema: 1, path, backend: `${backend} (fixture)`, proposals, unresolvedHunks: [], resolvedText: null, verification }));
     });' "$path" "$backend"
   exit $?
+fi
+if [ "${1:-}" = models ]; then
+  # Read-only, like the real one: it never starts, stops or calls a model.
+  cat <<'JSON'
+{"schemaVersion":1,"models":[
+{"id":"omarchy:smoke-qwen","label":"Smoke Qwen 27B","source":"omarchy","endpoint":"http://127.0.0.1:11436/v1","state":"running","runnable":true,"contextWindow":262144,"vendor":"qwen"},
+{"id":"omarchy:smoke-gemma","label":"Smoke Gemma 12B","source":"omarchy","endpoint":"http://127.0.0.1:11437/v1","state":"stopped","runnable":true,"contextWindow":131072},
+{"id":"omarchy:smoke-inkling","label":"Smoke Inkling","source":"omarchy","endpoint":"http://127.0.0.1:11435/v1","state":"not-fit","runnable":false,"reason":"Not enough memory"},
+{"id":"ollama:smoke-llama:8b","label":"smoke-llama:8b","source":"ollama","endpoint":"http://127.0.0.1:11434/v1","state":"running","runnable":true,"vendor":"llama"}
+],"sources":[{"source":"omarchy","ok":true},{"source":"ollama","ok":true},{"source":"lmstudio","ok":false,"note":"connection refused (127.0.0.1:1234)"},{"source":"llamacpp","ok":false,"note":"connection refused (127.0.0.1:8080)"}],"pi":{"found":true}}
+JSON
+  exit 0
 fi
 cmd=${1:-}
 sub=${2:-}
@@ -126,7 +144,7 @@ JSON
   exit 0
 fi
 if [ "$cmd" = engine-info ]; then
-  printf '{"name":"@dadado/agent-kit-cli","version":"0.0.0-fixture","node":">=20","driverProtocol":"1.4.0","dashboardDataVersion":"1.0.0"}\n'
+  printf '{"name":"@dadado/agent-kit-cli","version":"0.0.0-fixture","node":">=20","driverProtocol":"1.6.0","dashboardDataVersion":"1.0.0"}\n'
   exit 0
 fi
 ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -224,6 +242,25 @@ if [ "$cmd" = run-plan ] && case "${model:-}" in smoke-card-*|smoke-motion) true
         *) finish 4 null '{"askId":null,"cause":"protocol error","message":"fixture expected stop_after_tick","exitCode":4}' 4 "protocol error" ;;
       esac ;;
   esac
+fi
+# The local backend (driver protocol 1.6.0): a stopped model starts before the agent speaks.
+# NO file is written.
+if [ "$cmd" = run-plan ] && [ "$backend" = local ]; then
+  ev "\"type\":\"run_start\",\"protocol\":\"1.6.0\",\"command\":\"run-plan\",\"backend\":\"local\",\"plan\":\"smoke-fixture.plan.md\",\"pending\":1,\"maxTicks\":$max,\"hitl\":\"driver\""
+  ev "\"type\":\"log\",\"level\":\"info\",\"message\":\"fixture local args: backend=$backend model=${model:-none} on-limit=${onlimit:-none}\""
+  ev "\"type\":\"tick_start\",\"tick\":1,\"maxTicks\":$max,\"pending\":1,\"log\":\".cursor/loop-logs/tick-local.log\",\"prompt\":\"TICK_PROMPT local fixture\",\"backend\":\"local\""
+  ml() { ev "\"type\":\"model_loading\",\"tick\":1,\"backend\":\"local\",\"model\":\"${model:-none}\",\"phase\":\"$1\",\"elapsedMs\":$2"; }
+  ml starting 0
+  sleep 1
+  ml loading 1000
+  sleep 1
+  ml loading 2000
+  sleep 1
+  ml ready 2600
+  ev "\"type\":\"agent_event\",\"tick\":1,\"event\":{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"Local fixture: the model is up; nothing to do in this tick.\"}]}}"
+  ev "\"type\":\"tick_end\",\"tick\":1,\"backend\":\"local\",\"limit\":null,\"exitCode\":0,\"pendingBefore\":1,\"pendingAfter\":1,\"result\":{\"kind\":\"continue\",\"line\":\"LOOP_TICK_RESULT: continue\"},\"replies\":[],\"stop\":null,\"usage\":null"
+  ev "\"type\":\"run_end\",\"exitCode\":0,\"ticks\":1,\"pending\":1,\"reason\":\"max ticks reached\",\"planExhausted\":false,\"usage\":null"
+  exit 0
 fi
 if [ "$cmd" = run-plan-all ] && [ "${events:-}" = ndjson ]; then
   # Queue runner in driver mode: one session (no ticks), queue_state at start and after the
