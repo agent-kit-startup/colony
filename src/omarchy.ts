@@ -1,17 +1,23 @@
 // Omarchy shell integration (Settings → Omarchy integration…, Omarchy only): the bar widget
 // and menu entries of src-tauri/src/omarchy_shell.rs, installed or removed only after
 // this panel has listed every file and command the step touches (kit ADR 2026-10-23,
-// point 4). Also keeps this window's status for the bar widget (open gates, live runs).
+// point 4). An installed widget is never updated on its own: a newer one shipped with Colony
+// shows here, and Update installs it. Also keeps this window's status for the bar panel
+// (mission, open gates, live runs and chats; ./shellstatus.ts).
 import { api, errText, h, type OmarchyPlan } from "./api";
 import { pendingGates } from "./gates";
 import { launches } from "./launches";
 import { runs } from "./runs";
+import { shellStatus } from "./shellstatus";
 import { omarchyDetected } from "./skin";
+import { snapshot } from "./snapshot";
 import { btn } from "./ui";
 
 let overlay: HTMLElement | null = null;
 
-function stateText(s: string): string {
+function stateText(s: string, p?: OmarchyPlan): string {
+  if (s === "installed" && p?.widgetVersion && p.widgetVersion !== p.shippedVersion) return `installed (${p.widgetVersion}; Update installs ${p.shippedVersion})`;
+  if (s === "installed" && p?.widgetVersion) return `installed (${p.widgetVersion})`;
   if (s === "installed") return "installed";
   if (s === "absent") return "not installed";
   return s.replace(/^conflict: /, "blocked: ");
@@ -74,8 +80,8 @@ export async function openOmarchyPanel(status: (message: string) => void) {
     if (!remove.blocked) actions.append(btn("Remove", () => void act(remove, "Remove")));
     box.replaceChildren(
       h("div", { class: "card-title" }, "Omarchy integration", h("span", { class: "spacer" }), btn("✕", close, { class: "icon", title: "Close" })),
-      h("p", { class: "hint" }, "A Colony bar widget (open gates and live runs; a click opens the Inbox or focuses Colony) and menu entries (Open Colony, Colony Inbox, Open folder in Colony). Nothing is written until you press a button below; Remove deletes only what Colony wrote."),
-      h("div", { class: "engine-row" }, h("span", { class: "dim" }, "Bar widget"), h("span", {}, stateText(install.widget))),
+      h("p", { class: "hint" }, "A Colony bar widget with a panel (per window: plan, progress, next to-do, open gates, live runs and chats; Run plan, Run queue, Open Inbox and Open Colony, which only open the dialog here) and menu entries (Open Colony, Colony Inbox, Open folder in Colony). Nothing is written until you press a button below, and an installed widget is only updated by Update; Remove deletes only what Colony wrote."),
+      h("div", { class: "engine-row" }, h("span", { class: "dim" }, "Bar widget"), h("span", {}, stateText(install.widget, install))),
       h("div", { class: "engine-row" }, h("span", { class: "dim" }, "Menu entries"), h("span", {}, stateText(install.menu))),
       ...(install.blocked ? [h("div", { class: "hint" }, install.blocked)] : [h("div", { class: "hint" }, `${installed ? "Update" : "Install"} will:`), stepList(install)]),
       ...(remove.blocked ? [] : [h("div", { class: "hint" }, "Remove will:"), stepList(remove)]),
@@ -87,7 +93,8 @@ export async function openOmarchyPanel(status: (message: string) => void) {
   await render();
 }
 
-/** Keep this window's status file current for the bar widget (Omarchy only). */
+/** Keep this window's status file current for the bar panel (Omarchy only): written when
+ *  what the panel shows changes (runs, launches, or the snapshot's plan and progress). */
 export function publishShellStatus(folder: () => string | null) {
   let timer = 0;
   let last = "";
@@ -95,15 +102,17 @@ export function publishShellStatus(folder: () => string | null) {
     window.clearTimeout(timer);
     timer = window.setTimeout(() => {
       if (!omarchyDetected()) return;
-      const gates = pendingGates().length;
-      const live = launches.list().filter((l) => l.state !== "ended").length;
-      const key = `${folder()}|${gates}|${live}`;
+      const status = shellStatus({ folder: folder(), gates: pendingGates().length, launches: launches.list(), activePlanFile: snapshot.activePlanFile, plans: snapshot.plans() });
+      const key = JSON.stringify(status);
       if (key === last) return;
       last = key;
-      api.shellStatusSet(folder(), gates, live).catch(() => {});
+      api.shellStatusSet(status).catch(() => {});
     }, 400);
   };
   runs.on(push);
   launches.on(push);
+  snapshot.on((why) => {
+    if (why === "data") push();
+  });
   return push;
 }

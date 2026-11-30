@@ -57,6 +57,8 @@ pub struct AppState {
     pub settings: settings::Store,
     /// The single-instance socket this window serves (removed on exit).
     instance_socket: Mutex<Option<PathBuf>>,
+    /// This window's control socket for the omarchy-shell bar panel (removed on exit).
+    control_socket: Mutex<Option<PathBuf>>,
     /// Folders a later `colony <folder>` forwarded to this window.
     #[cfg(unix)]
     instance_inbox: instance::Inbox,
@@ -199,6 +201,34 @@ fn smoke_drag_drop(app: tauri::AppHandle, state: State<'_, AppState>, paths: Vec
     app.emit_to(tauri::EventTarget::labeled("main"), "tauri://drag-drop", payload).map_err(|e| e.to_string())
 }
 
+/// What a request on the single-instance or the control socket does: open a forwarded folder,
+/// show a view (Run plan and Run queue only open their dialog), focus a tab, and raise the
+/// window.
+#[cfg(unix)]
+fn instance_handler(handle: tauri::AppHandle) -> impl Fn(Option<PathBuf>, Option<String>, Option<String>) -> bool + Send + 'static {
+    move |folder, view, tab| {
+        let state = handle.state::<AppState>();
+        let open = state.workspace.lock().ok().and_then(|w| w.clone());
+        if let instance::Route::Open(f) = instance::route(folder.as_deref(), open.as_deref()) {
+            state.instance_inbox.push(f);
+        }
+        match (view.as_deref(), tab.as_deref()) {
+            (Some(instance::FOCUS_TAB), Some(t)) => state.instance_inbox.focus(t),
+            (Some(v), _) => state.instance_inbox.show(v),
+            _ => {}
+        }
+        if let Some(w) = handle.get_webview_window("main") {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+            // GTK's present() goes through xdg-activation, which the compositor
+            // may not honour; on Hyprland also ask it directly (hyprland.rs).
+            hyprland::raise_self();
+        }
+        true
+    }
+}
+
 /// Ask the compositor to focus this window (on Hyprland; elsewhere nothing). The frontend
 /// calls it after `setFocus()`, which on Wayland may only mark the window urgent.
 #[tauri::command]
@@ -254,6 +284,18 @@ pub fn run() {
     // omarchy-shell bar widget polls it), no GUI.
     if std::env::args().nth(1).as_deref() == Some("status") {
         std::process::exit(omarchy_shell::cli_main());
+    }
+    // `colony --focus-tab=<tab> [--window=<pid>]` (the bar panel): ask that window to show a
+    // tab. Only a running window is asked; nothing starts.
+    #[cfg(unix)]
+    if let Some(req) = omarchy_shell::focus_request(std::env::args().skip(1)) {
+        std::process::exit(match req {
+            Ok((tab, pid)) => omarchy_shell::focus_main(&tab, pid),
+            Err(e) => {
+                eprintln!("colony: {e}");
+                2
+            }
+        });
     }
     // A link comes from a web page, so anything but `colony://play` ends here: no window, no
     // folder, no dialog and nothing sent to a running window.
@@ -425,27 +467,27 @@ pub fn run() {
             }
             #[cfg(unix)]
             if let Some((listener, path)) = instance {
-                let handle = app.handle().clone();
-                instance::serve(listener, move |folder, view| {
-                    let state = handle.state::<AppState>();
-                    let open = state.workspace.lock().ok().and_then(|w| w.clone());
-                    if let instance::Route::Open(f) = instance::route(folder.as_deref(), open.as_deref()) {
-                        state.instance_inbox.push(f);
-                    }
-                    if let Some(v) = view {
-                        state.instance_inbox.show(&v);
-                    }
-                    if let Some(w) = handle.get_webview_window("main") {
-                        let _ = w.unminimize();
-                        let _ = w.show();
-                        let _ = w.set_focus();
-                        // GTK's present() goes through xdg-activation, which the compositor
-                        // may not honour; on Hyprland also ask it directly (hyprland.rs).
-                        hyprland::raise_self();
-                    }
-                    true
-                });
+                instance::serve(listener, instance_handler(app.handle().clone()));
                 *app.state::<AppState>().instance_socket.lock().expect("instance lock") = Some(path);
+            }
+            // On Omarchy every window (a `--new-instance` one too) also answers the bar panel on
+            // a control socket of its own, beside its status file: same protocol, same handler.
+            #[cfg(unix)]
+            if crate::omarchy::detected() && !instance::smoke_skips_socket(std::env::var("COLONY_SMOKE").ok().as_deref(), std::env::var("COLONY_SMOKE_SOCKET").ok().as_deref()) {
+                if let Some(path) = omarchy_shell::control_socket_path() {
+                    let bound = omarchy_shell::ensure_runtime_dir(&path).and_then(|_| {
+                        let _ = std::fs::remove_file(&path); // a pid reused after a crash
+                        std::os::unix::net::UnixListener::bind(&path)
+                    });
+                    match bound {
+                        Ok(listener) => {
+                            instance::serve(listener, instance_handler(app.handle().clone()));
+                            omarchy_shell::set_control(true);
+                            *app.state::<AppState>().control_socket.lock().expect("control lock") = Some(path);
+                        }
+                        Err(e) => eprintln!("colony: no control socket for the bar panel ({e})"),
+                    }
+                }
             }
             if let Ok(dir) = app.path().app_config_dir() {
                 app.state::<AppState>().settings.set_path(dir.join("settings.json"));
@@ -497,6 +539,9 @@ pub fn run() {
             });
             handle.state::<hostreq::Shared>().cleanup();
             if let Some(p) = state.instance_socket.lock().ok().and_then(|mut p| p.take()) {
+                let _ = std::fs::remove_file(p);
+            }
+            if let Some(p) = state.control_socket.lock().ok().and_then(|mut p| p.take()) {
                 let _ = std::fs::remove_file(p);
             }
             if let Some(p) = omarchy_shell::status_path() {
