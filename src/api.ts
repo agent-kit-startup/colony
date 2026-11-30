@@ -1,6 +1,7 @@
 // Typed wrappers over the Colony Rust commands (src-tauri/src/*.rs).
 import { Channel, invoke } from "@tauri-apps/api/core";
 import type { ConflictsListing, ProposeResult } from "./conflictmerge";
+import type { ShellStatus } from "./shellstatus";
 
 export interface StartupInfo {
   version: string;
@@ -195,8 +196,8 @@ export const api = {
   /** Settings → Omarchy integration: what Install / Remove would do, then do it (src-tauri/src/omarchy_shell.rs). */
   omarchyIntegrationPlan: (action: "install" | "remove") => invoke<OmarchyPlan>("omarchy_integration_plan", { action }),
   omarchyIntegrationApply: (action: string) => invoke<string[]>("omarchy_integration_apply", { action }),
-  /** This window's open gates and live runs, for the omarchy-shell bar widget (Omarchy only). */
-  shellStatusSet: (folder: string | null, gates: number, runs: number) => invoke<void>("shell_status_set", { folder, gates, runs }),
+  /** This window's mission, open gates and live launches, for the omarchy-shell bar panel (Omarchy only). */
+  shellStatusSet: (status: ShellStatus) => invoke<void>("shell_status_set", { status }),
   instanceSubscribe: (onEvent: Channel<InstanceEvent>) => invoke<void>("instance_subscribe", { onEvent }),
   /** On Hyprland, ask the compositor to focus this window (src-tauri/src/hyprland.rs). */
   windowRaise: () => invoke<void>("window_raise"),
@@ -288,13 +289,16 @@ export interface OmarchyTheme {
 }
 
 /** `src-tauri/src/instance.rs` InstanceEvent. */
-export type InstanceEvent = { kind: "open"; folder: string } | { kind: "show"; view: string };
+export type InstanceEvent = { kind: "open"; folder: string } | { kind: "show"; view: string } | { kind: "focus"; tab: string };
 
 /** `src-tauri/src/omarchy_shell.rs` Plan: every step listed before it runs. */
 export interface OmarchyPlan {
   action: "install" | "remove";
   widget: string;
   menu: string;
+  /** The installed widget's version (ours only); Update installs `shippedVersion`. */
+  widgetVersion: string | null;
+  shippedVersion: string;
   steps: { kind: "write" | "remove" | "run"; target: string }[];
   blocked: string | null;
 }

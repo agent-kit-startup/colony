@@ -2,17 +2,17 @@
   "schemaVersion": 1,
   "id": "missionkit.colony",
   "name": "Colony",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "Mission Kit",
   "license": "Apache-2.0",
-  "description": "Open HITL gates and live agent runs of the Colony windows, with a click to the window or its Inbox.",
+  "description": "The missions, open HITL gates, live runs and agent chats of the Colony windows in a bar panel, with Run plan, Run queue, Inbox and Open Colony.",
   "kinds": ["bar-widget"],
   "entryPoints": {
     "barWidget": "Colony.qml"
   },
   "barWidget": {
     "displayName": "Colony",
-    "description": "Open gates and live runs of Colony (Mission Kit). Left click: open the Inbox when a gate waits, else focus Colony. Right click: focus Colony.",
+    "description": "Colony (Mission Kit) in one bar icon and one panel: per window its plan, progress, next to-do and open gates, its live runs and chats (a click shows that tab), and Run plan, Run queue, Open Inbox and Open Colony, which only open the dialog in Colony. Left click: the panel. Right click: focus Colony.",
     "category": "AI",
     "allowMultiple": false,
     "defaultSection": "right"

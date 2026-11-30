@@ -37,12 +37,32 @@ struct Request {
     /// from before this field ignores it and still raises itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     view: Option<String>,
+    /// With view `focus-tab` (the omarchy-shell bar panel): the center tab to show, `run:<n>`
+    /// or `term:<n>`. A window from before this field ignores it and only raises itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tab: Option<String>,
 }
 
 /// The views a launch may ask the running window to show. `colony://play` is the one link
 /// Colony accepts (deeplink.rs): it travels this socket like any other view, with no payload.
-pub const VIEWS: &[(&str, &str)] =
-    &[("--inbox", "inbox"), ("--open-folder", "open-folder"), (crate::deeplink::PLAY_URL, "play")];
+/// `--run-plan` and `--run-queue` (the omarchy-shell bar panel) only open the Run plan dialog
+/// or the Run queue lightbox: nothing starts until Start is pressed there.
+pub const VIEWS: &[(&str, &str)] = &[
+    ("--inbox", "inbox"),
+    ("--open-folder", "open-folder"),
+    (crate::deeplink::PLAY_URL, "play"),
+    ("--run-plan", "run-plan"),
+    ("--run-queue", "run-queue"),
+];
+
+/// The view that carries a tab to focus (`Request::tab`); not a command-line flag of its own.
+pub const FOCUS_TAB: &str = "focus-tab";
+
+/// A center tab id the bar may ask for: `run:<n>` (an agent run) or `term:<n>` (a terminal tab).
+pub fn valid_tab(tab: &str) -> bool {
+    let Some((kind, n)) = tab.split_once(':') else { return false };
+    matches!(kind, "run" | "term") && !n.is_empty() && n.len() <= 9 && n.bytes().all(|b| b.is_ascii_digit())
+}
 
 /// The view the command line asks for (`--inbox` / `--open-folder`), if any.
 pub fn view_arg<I: IntoIterator<Item = String>>(args: I) -> Option<String> {
@@ -140,6 +160,8 @@ pub enum InstanceEvent {
     Open { folder: String },
     /// `colony --inbox` / `colony --open-folder`: show that view.
     Show { view: String },
+    /// `colony --focus-tab=<tab>` (the bar panel): show that center tab, if it is still open.
+    Focus { tab: String },
 }
 
 impl Inbox {
@@ -152,6 +174,13 @@ impl Inbox {
     pub fn show(&self, view: &str) {
         if VIEWS.iter().any(|(_, v)| *v == view) {
             self.send(InstanceEvent::Show { view: view.to_string() });
+        }
+    }
+
+    /// Ask the frontend to show a center tab (only `run:<n>` / `term:<n>`).
+    pub fn focus(&self, tab: &str) {
+        if valid_tab(tab) {
+            self.send(InstanceEvent::Focus { tab: tab.to_string() });
         }
     }
 
@@ -177,7 +206,7 @@ impl Inbox {
 /// Ask a running window at `path`, else become the primary there.
 pub fn claim_at(path: &Path, folder: Option<&str>, view: Option<&str>) -> Claim {
     match UnixStream::connect(path) {
-        Ok(stream) => match ask(stream, folder, view) {
+        Ok(stream) => match ask(stream, folder, view, None) {
             Ok(true) => Claim::Forwarded,
             Ok(false) => Claim::Standalone,
             Err(e) => {
@@ -200,10 +229,16 @@ pub fn claim_at(path: &Path, folder: Option<&str>, view: Option<&str>) -> Claim 
     }
 }
 
-fn ask(mut stream: UnixStream, folder: Option<&str>, view: Option<&str>) -> std::io::Result<bool> {
+/// Send one request to the window listening at `path` (never starts a window): whether it
+/// took it. The bar panel's `colony --focus-tab=` goes through here.
+pub fn send(path: &Path, view: &str, tab: Option<&str>) -> std::io::Result<bool> {
+    ask(UnixStream::connect(path)?, None, Some(view), tab)
+}
+
+fn ask(mut stream: UnixStream, folder: Option<&str>, view: Option<&str>, tab: Option<&str>) -> std::io::Result<bool> {
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
-    let req = Request { v: PROTOCOL, folder: folder.map(str::to_string), view: view.map(str::to_string) };
+    let req = Request { v: PROTOCOL, folder: folder.map(str::to_string), view: view.map(str::to_string), tab: tab.map(str::to_string) };
     let mut line = serde_json::to_string(&req).map_err(std::io::Error::other)?;
     line.push('\n');
     stream.write_all(line.as_bytes())?;
@@ -213,10 +248,10 @@ fn ask(mut stream: UnixStream, folder: Option<&str>, view: Option<&str>) -> std:
     Ok(reply.handled)
 }
 
-/// Serve requests on a background thread; `handle(folder, view)` routes, raises and answers.
+/// Serve requests on a background thread; `handle(folder, view, tab)` routes, raises and answers.
 pub fn serve<F>(listener: UnixListener, handle: F)
 where
-    F: Fn(Option<PathBuf>, Option<String>) -> bool + Send + 'static,
+    F: Fn(Option<PathBuf>, Option<String>, Option<String>) -> bool + Send + 'static,
 {
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
@@ -225,7 +260,7 @@ where
     });
 }
 
-fn answer<F: Fn(Option<PathBuf>, Option<String>) -> bool>(stream: UnixStream, handle: &F) -> std::io::Result<()> {
+fn answer<F: Fn(Option<PathBuf>, Option<String>, Option<String>) -> bool>(stream: UnixStream, handle: &F) -> std::io::Result<()> {
     stream.set_read_timeout(Some(TIMEOUT))?;
     stream.set_write_timeout(Some(TIMEOUT))?;
     let mut line = String::new();
@@ -235,7 +270,7 @@ fn answer<F: Fn(Option<PathBuf>, Option<String>) -> bool>(stream: UnixStream, ha
             // The client sends a canonical directory; anything else is declined, so the
             // client opens its own window and reports the bad folder there.
             Some(f) if !f.is_absolute() || !f.is_dir() => false,
-            folder => handle(folder, req.view),
+            folder => handle(folder, req.view, req.tab),
         },
         _ => false,
     };
@@ -297,7 +332,7 @@ mod tests {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let s = seen.clone();
         let o = open.clone();
-        serve(listener, move |f, _view| {
+        serve(listener, move |f, _view, _tab| {
             s.lock().unwrap().push(route(f.as_deref(), Some(&o)));
             true
         });
@@ -320,7 +355,7 @@ mod tests {
         let Claim::Primary(listener, _) = claim_at(&path, None, None) else { panic!("primary") };
         let seen = Arc::new(Mutex::new(Vec::new()));
         let s = seen.clone();
-        serve(listener, move |_, v| {
+        serve(listener, move |_, v, _| {
             s.lock().unwrap().push(v);
             true
         });
@@ -344,7 +379,7 @@ mod tests {
         let Claim::Primary(listener, _) = claim_at(&path, None, None) else { panic!("primary") };
         let inbox = Arc::new(Inbox::default());
         let seen = inbox.clone();
-        serve(listener, move |_, view| {
+        serve(listener, move |_, view, _| {
             if let Some(v) = view {
                 seen.show(&v);
             }
@@ -356,11 +391,68 @@ mod tests {
         assert_eq!(inbox.inner.lock().unwrap().pending, vec![InstanceEvent::Show { view: "play".into() }]);
     }
 
+    /// The bar panel's commands: Run plan and Run queue travel as views and only reach the
+    /// window as `Show` (the frontend opens the dialog there); a focus carries a checked tab.
+    #[test]
+    fn bar_panel_commands_reach_the_window_as_views_and_a_checked_tab() {
+        assert_eq!(view_arg(["--run-plan".to_string()]), Some("run-plan".into()));
+        assert_eq!(view_arg(["--run-queue".to_string()]), Some("run-queue".into()));
+        assert_eq!(view_arg(["--run-plan-all".to_string()]), None);
+        for ok in ["run:1", "term:12", "run:123456789"] {
+            assert!(valid_tab(ok), "{ok}");
+        }
+        for bad in ["", "run:", "run:x", "run:-1", "term:1:2", "view:mission", "run:1234567890", "RUN:1", "term: 1", "run:1\n"] {
+            assert!(!valid_tab(bad), "{bad}");
+        }
+        let path = sock("bar");
+        let Claim::Primary(listener, _) = claim_at(&path, None, None) else { panic!("primary") };
+        let inbox = Arc::new(Inbox::default());
+        let seen = inbox.clone();
+        let raw = Arc::new(Mutex::new(Vec::new()));
+        let r = raw.clone();
+        serve(listener, move |_, view, tab| {
+            r.lock().unwrap().push((view.clone(), tab.clone()));
+            match (view.as_deref(), tab.as_deref()) {
+                (Some(FOCUS_TAB), Some(t)) => seen.focus(t),
+                (Some(v), _) => seen.show(v),
+                _ => {}
+            }
+            true
+        });
+        assert!(matches!(claim_at(&path, None, Some("run-plan")), Claim::Forwarded));
+        assert!(matches!(claim_at(&path, None, Some("run-queue")), Claim::Forwarded));
+        assert!(send(&path, FOCUS_TAB, Some("run:3")).unwrap());
+        assert!(send(&path, FOCUS_TAB, Some("term:7")).unwrap());
+        // Taken (the window raises itself), but a tab id it does not know reaches nobody.
+        assert!(send(&path, FOCUS_TAB, Some("run:3; rm -rf ~")).unwrap());
+        assert!(send(&path, "run-plan-now", None).unwrap());
+        assert_eq!(
+            inbox.inner.lock().unwrap().pending,
+            vec![
+                InstanceEvent::Show { view: "run-plan".into() },
+                InstanceEvent::Show { view: "run-queue".into() },
+                InstanceEvent::Focus { tab: "run:3".into() },
+                InstanceEvent::Focus { tab: "term:7".into() },
+            ]
+        );
+        assert_eq!(raw.lock().unwrap()[2], (Some("focus-tab".to_string()), Some("run:3".to_string())));
+        // A request without `tab` (an older launcher) still parses, and `tab` is omitted when unset.
+        assert!(!serde_json::to_string(&Request { v: 1, folder: None, view: Some("inbox".into()), tab: None }).unwrap().contains("tab"));
+    }
+
+    /// `send` never starts anything: no listener is an error for the caller to report.
+    #[test]
+    fn send_to_a_missing_socket_fails_instead_of_opening_a_window() {
+        let path = sock("absent");
+        assert!(send(&path, FOCUS_TAB, Some("run:1")).is_err());
+        assert!(!path.exists());
+    }
+
     #[test]
     fn relative_or_bad_requests_are_declined() {
         let path = sock("bad");
         let Claim::Primary(listener, _) = claim_at(&path, None, None) else { panic!("primary") };
-        serve(listener, |_, _| true);
+        serve(listener, |_, _, _| true);
         assert!(matches!(claim_at(&path, Some("relative/dir"), None), Claim::Standalone));
         let mut s = UnixStream::connect(&path).unwrap();
         s.write_all(b"{\"v\":99,\"folder\":null}\n").unwrap();

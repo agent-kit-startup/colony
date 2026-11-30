@@ -41,6 +41,7 @@ import { PrDetailView } from "./prdetail";
 import { resolveArgv } from "./prlist";
 import { GateAlerts, pendingGates } from "./gates";
 import { openOmarchyPanel, publishShellStatus } from "./omarchy";
+import { barViewAction, isBarTab, shellStatus } from "./shellstatus";
 import { ConflictView } from "./conflicts";
 import { GitView } from "./git";
 import { hostApi, hostRequests, inboxRequests, RequestsSection } from "./hostreq";
@@ -5890,6 +5891,30 @@ async function runSmoke(root: string, info: StartupInfo, bootLayout: LayoutSetti
     } else {
       await log("agent-transcript", !!runEl.querySelector(".tr-end, .tr-line"), { lines: runEl.querySelectorAll(".tr > *").length, end: runEl.querySelector(".tr-end")?.textContent ?? null });
     }
+    // The omarchy-shell bar panel's requests (`colony --run-plan` / `--run-queue` /
+    // `--focus-tab=`, delivered over the socket as InstanceEvents): Run plan and Run queue only
+    // open their dialog, and Escape closes it with nothing started; a focus shows the tab.
+    {
+      const runsBefore = runs.list().length;
+      const dialogOpen = async (view: string, kind: "plan" | "queue") => {
+        showView(view);
+        const open = await until(() => !!document.querySelector(`#run-dialog[data-kind="${kind}"] [data-act="run-start"]`), 10000);
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+        await until(() => !document.getElementById("run-dialog"), 3000);
+        return open && !document.getElementById("run-dialog");
+      };
+      const bp = { plan: await dialogOpen("run-plan", "plan"), queue: await dialogOpen("run-queue", "queue"), started: runs.list().length - runsBefore, focus: false, gone: "" };
+      showTab("mission");
+      focusFromBar(`run:${run.id}`);
+      await wait(150);
+      bp.focus = tabs.get(`run:${run.id}`)?.el.hidden === false;
+      focusFromBar("run:999999");
+      bp.gone = $("st-msg").textContent ?? "";
+      const payload = shellStatus({ folder: root, gates: pendingGates().length, launches: launches.list(), activePlanFile: snapshot.activePlanFile, plans: snapshot.plans() });
+      // The same payload the window publishes, through the real command (it must deserialise).
+      const written = await api.shellStatusSet(payload).then(() => "ok", (e) => errText(e));
+      await log("bar-panel-views", bp.plan && bp.queue && bp.started === 0 && bp.focus && bp.gone.includes("no longer open") && written === "ok" && payload.folder === root && (!snapshot.activePlanFile || payload.mission?.plan !== undefined), { ...bp, written, mission: payload.mission, launches: payload.launches.length });
+    }
     // Queue runner from the Queue view. Fixture: the fake CLI announces driver protocol
     // 1.2.0, so the queue starts as a driver run: the Queue view follows its queue_state and
     // its gate is answered from the Inbox. Real CLI: --dry-run in a terminal tab, no agent.
@@ -6454,8 +6479,15 @@ async function runPlaySmoke(info: StartupInfo) {
   await api.smokeExit();
 }
 
-/** `colony --inbox` / `colony --open-folder` (menu entries, bar widget) and the `colony://play` link: show that view. */
+/** `colony --inbox` / `--open-folder` / `--run-plan` / `--run-queue` (menu entries, the bar
+ *  panel) and the `colony://play` link: show that view. Run plan and Run queue go through
+ *  their actions, which only open the dialog: nothing starts until Start is pressed there. */
 function showView(view: string) {
+  const bar = barViewAction(view);
+  if (bar && "action" in bar) {
+    runAction(bar.action);
+    return;
+  }
   if (view === "inbox") {
     if (workspace) showTab("inbox");
     else status("Open a folder first: the Inbox belongs to a folder");
@@ -6464,6 +6496,15 @@ function showView(view: string) {
     if (playTarget(!!workspace) === "tab") showTab("colony");
     else showPlayWithoutFolder();
   }
+}
+
+/** `colony --focus-tab=<tab>` (a live run or chat row of the bar panel): show that tab, if
+ *  this window still has it. */
+function focusFromBar(tab: string) {
+  if (!isBarTab(tab)) return;
+  if (!workspace) return status("Open a folder first");
+  if (tabs.has(tab) || drawerHas(tab)) showTab(tab);
+  else status(`That tab (${tab}) is no longer open`);
 }
 
 /** `colony://play` with no folder open: the game on a new colony, with Open folder in it. A deep
@@ -6522,6 +6563,7 @@ api
     const forwarded = new Channel<InstanceEvent>();
     forwarded.onmessage = (m) => {
       if (m.kind === "show") return showView(m.view);
+      if (m.kind === "focus") return focusFromBar(m.tab);
       if (m.kind !== "open" || m.folder === workspace?.root) return;
       status(`Opening ${m.folder} (from another colony launch)`);
       void openWorkspace(m.folder);
