@@ -759,9 +759,15 @@ button.now-meta-btn:hover .now-meta-value { text-decoration: underline; color: v
 @container (max-width: 600px) { .run-row .run-tokens { display: none; } }
 @container (max-width: 520px) { .run-row .run-clock { display: none; } }
 @container (max-width: 440px) { .run-row .run-backend { display: none; } }
-@container (max-width: 380px) { .run-row .run-kit { display: none; } /* Chats: the live runs and the saved chats in one card, each part under a small label. */
+@container (max-width: 380px) { .run-row .run-kit { display: none; } }
+/* Chats: the live runs and the saved chats in one card, each part under a small label. */
 .chats-sub { padding: var(--mc-space-xs) 0 2px; }
-.run-row .run-kind { min-width: 0; } }
+/* A saved chat row: the title takes the slack (any card width), age and id keep their own
+   width; as the card narrows the id goes first, then the age (both stay in the row's
+   tooltip), so the title keeps at least 16 characters next to Resume. */
+.chat-row > .grow { min-width: min(16ch, 100%); }
+@container card (max-width: 460px) { .chat-row .chat-id { display: none; } }
+@container card (max-width: 360px) { .chat-row .chat-age { display: none; } }
 .gate.compact { padding: 8px; gap: 6px; }
 
 /* Plans (dashboard .plan-accordion-item) and Queue rows. */
@@ -1022,6 +1028,9 @@ button.now-meta-btn:hover .now-meta-value { text-decoration: underline; color: v
 
 /* ---- launches (Mission: agent runs card, launched-from-Colony hero, held queue) ---- */
 .run-row .run-kind { display: inline-flex; align-items: center; gap: 4px; min-width: 92px; }
+/* A narrow card lets the kind shrink: after the 92px floor, since an at-rule adds no
+   specificity and the later rule of the two would win. */
+@container (max-width: 380px) { .run-row .run-kind { min-width: 0; } }
 .kit-run { color: var(--text-secondary); }
 .launch-pending { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 6px 8px; border: 1px solid color-mix(in srgb, var(--green) 40%, var(--border)); border-radius: var(--mc-radius-chrome); font-size: var(--mc-chrome-subtitle-size); cursor: pointer; }
 .launch-pending .grow { flex: 1 1 16em; }

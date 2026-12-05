@@ -284,6 +284,8 @@ globalThis.document = {
   write: (v) => sink(body, "document.write", v),
 };
 globalThis.window ??= globalThis;
+// ui.ts card() tells a node title from a header spec with `instanceof Node`.
+globalThis.Node ??= FakeNode;
 // Defined, not read: Node's own localStorage getter warns when it has no backing file.
 Object.defineProperty(globalThis, "localStorage", { value: { getItem: () => null, setItem() {}, removeItem() {} }, configurable: true, writable: true });
 globalThis.performance ??= { now: () => 0 };
