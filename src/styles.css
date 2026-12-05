@@ -478,6 +478,13 @@ label.check { display: flex; gap: 6px; align-items: center; color: var(--text-se
 .tabs-docs { display: flex; gap: 1px; overflow-x: auto; min-width: 0; flex: 1; }
 .tabs-docs::-webkit-scrollbar { height: 3px; }
 .tab-sep { width: 1px; background: var(--border); margin: 6px 4px; flex: none; }
+/* The view a pane shows (u0 U0-09): its rail icon and name after Back / Forward, not a tab (no
+   close, no drag, no hover). The focused pane's label takes the 1px border colour of its box;
+   no fill, no underline. */
+.view-label { display: inline-flex; flex: 0 1 auto; align-items: center; gap: 8px; min-width: 0; padding: 5px 11px; border: 1px solid transparent; color: var(--text-primary); white-space: nowrap; cursor: default; }
+.view-label .tab-svg { color: var(--text-secondary); }
+.view-label .lbl { overflow: hidden; text-overflow: ellipsis; }
+.pane.focused .view-label { border-color: var(--blue); }
 /* Back / Forward head each strip, built once (only .tabs-rest is re-rendered). */
 .tabs-rest { display: contents; }
 .tab-nav { display: flex; flex: none; align-items: center; gap: 2px; padding: 0 4px 0 6px; }
