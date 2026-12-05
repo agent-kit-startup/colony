@@ -474,10 +474,11 @@ label.check { display: flex; gap: 6px; align-items: center; color: var(--text-se
 /* Each centre view is a named size container (`cv`): what sizes content inside a view reads the
    view's own box (a pane, a centre squeezed by the side terminal), never the window. Size (not
    only inline-size) containment is safe because a view is absolute, inset 0 in its pane
-   (`.view`), so its box never comes from its content; the selector keeps it to that case.
+   (`.view`) or in its section view's body (`.ws-body > .cv`: Ship → Git, Activity, ...), so
+   its box never comes from its content; the selectors keep it to those two cases.
    Queries against it are always named: the cards inside are nearer (unnamed) containers.
    scripts/container-queries.test.mjs fails on a width @media for anything in the centre. */
-.pane-views > .view.cv { container: cv / size; }
+.pane-views > .view.cv, .ws-body > .cv { container: cv / size; }
 /* No max-width: a cap left a wide empty gutter at 1920px while text truncated inside. */
 .cv-body { padding: var(--mc-space-xl) var(--mc-space-xl) var(--mc-space-2xl); display: flex; flex-direction: column; gap: var(--mc-space-xl); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(380px, 100%), 1fr)); gap: var(--mc-space-xl); align-items: start; }

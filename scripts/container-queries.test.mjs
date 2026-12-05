@@ -1,6 +1,6 @@
 // Container-first layout contract (kit plan colony-ux-panes-bento-rail u1): what sizes content
 // inside a centre view reads the view's own box (the named size container `cv` on
-// `.pane-views > .view.cv`, or a nearer named container), never the window. A width or height
+// `.pane-views > .view.cv` and `.ws-body > .cv`, or a nearer named container), never the window. A width or height
 // @media may only size the shell chrome around the centre (an explicit allowlist below), so a
 // new rule scoped to a view (`.cv-*`, `.mission-fold`, `.git-bento`, `.gg-*`, `.pr-*`, ...)
 // fails here. Run: pnpm test
@@ -115,7 +115,10 @@ test("the contract catches the rules it replaced, in any sheet shape", () => {
 
 test("each centre view is the named size container cv, and the views query it", () => {
   const css = read("styles.css");
-  assert.match(css, /\.pane-views > \.view\.cv \{ container: cv \/ size; \}/);
+  assert.match(css, /\.pane-views > \.view\.cv, \.ws-body > \.cv \{ container: cv \/ size; \}/);
+  // Both hosts give the view an absolute, inset 0 box (size containment needs that).
+  assert.match(css, /\.view \{ position: absolute; inset: 0; \}/);
+  assert.match(css, /\.ws-body > \.cv \{ position: absolute; inset: 0; \}/);
   // Mission home: the 2x2 fold from an 820 x 560 view, one column below (no auto-fill middle).
   assert.match(css, /@container cv \(min-width: 820px\) and \(min-height: 560px\) \{[\s\S]*?\.mission-fold \{[^}]*grid-template-areas: "now attention" "flight queue"/);
   assert.match(css, /\.mission-fold \{ display: grid; grid-template-columns: minmax\(0, 1fr\);/);
