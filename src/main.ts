@@ -27,7 +27,7 @@ import { type DocTodo, renderDoc } from "./docpreview";
 import { planActions } from "./plancrud";
 import { closePlanMenu } from "./planmenu";
 import { type EditorView, Editors, editorStatus } from "./editor";
-import { type Box, cycle, pathTo, type Dir, type DockMove, dockAction, paneDropZone, zoneBox, equalize, fitRatios, fitsBox, freshPaneId, heir, isLeaf, leaves, MAX_PANES, MIN_PANE_H, MIN_PANE_W, minSpan, movePane, neighbour, nextShown, nodeAt, type PaneNode, type PanePath, type PaneSplit, readSaved, relInside, absInside, removePane, resizeToward, type SavedPanes, type SavedTab, saveTree, savedLeaves, treeOf, setRatio, type SplitDir, splitContent, splitPane, type Strip, stripAdd, stripRemove, swapPanes } from "./panes";
+import { type Box, cycle, pathTo, type Dir, type DockMove, dockAction, paneDropZone, zoneBox, equalize, fitRatios, fitsBox, freshPaneId, heir, isLeaf, leaves, MAX_PANES, MIN_PANE_H, MIN_PANE_W, minSpan, nextRegion, type Region, REGIONS, movePane, neighbour, nextShown, nodeAt, type PaneNode, type PanePath, type PaneSplit, readSaved, relInside, absInside, removePane, resizeToward, type SavedPanes, type SavedTab, saveTree, savedLeaves, treeOf, setRatio, type SplitDir, splitContent, splitPane, type Strip, stripAdd, stripRemove, swapPanes } from "./panes";
 import { openAboutPanel } from "./about";
 import { AppUpdates } from "./appupdates";
 import { EditorFiles } from "./editorfiles";
@@ -631,6 +631,36 @@ function focusCycle(step: 1 | -1) {
   const id = cycle(paneTree, focused.id, step);
   if (!id) return status("Focus: this is the only pane");
   focusInto(panes.get(id)!);
+}
+
+/** The keyboard region an element sits in (u0 U0-20), or null. */
+function regionOf(el: Element | null): Region | null {
+  if (!el) return null;
+  if (el.closest("#rail")) return "rail";
+  if (el.closest("#side")) return "side";
+  if (el.closest("#panes")) return "panes";
+  if (el.closest("#bottom")) return "drawer";
+  return null;
+}
+
+/** Go → Focus the next / previous region (F6 / Shift+F6): the keyboard moves between the rail
+ *  (its current item), the Explorer, the focused pane (what it shows, focusInto) and the
+ *  drawer's terminal. A hidden Explorer or a closed drawer is skipped, and so is a region that
+ *  could not take the focus (a drawer with no shell). */
+function focusRegion(step: 1 | -1) {
+  if (!workspace) return status("Focus: open a folder first");
+  const shown = REGIONS.filter((r) => (r === "side" ? !shell.classList.contains("no-side") : r === "drawer" ? !shell.classList.contains("no-bottom") : true));
+  let from = regionOf(document.activeElement);
+  for (let i = 0; i < shown.length; i++) {
+    const to = nextRegion(shown, from, step);
+    if (!to) return;
+    if (to === "rail") ($("rail").querySelector<HTMLElement>(".rail-item.active") ?? $("rail").querySelector<HTMLElement>(".rail-item"))?.focus();
+    else if (to === "side") $("tree").focus({ preventScroll: true });
+    else if (to === "panes") focusInto(focused);
+    else terminals.focus();
+    if (regionOf(document.activeElement) === to) return;
+    from = to;
+  }
 }
 
 /** The focused pane trades places with its neighbour in direction `d` (it keeps the focus). */
@@ -3282,6 +3312,8 @@ const ACTIONS: Record<string, () => unknown> = {
   "pane-focus-down": () => focusDir("down"),
   "pane-focus-next": () => focusCycle(1),
   "pane-focus-prev": () => focusCycle(-1),
+  "focus-region-next": () => focusRegion(1),
+  "focus-region-prev": () => focusRegion(-1),
   "pane-swap-left": () => swapDir("left"),
   "pane-swap-right": () => swapDir("right"),
   "pane-swap-up": () => swapDir("up"),
@@ -3767,6 +3799,14 @@ window.addEventListener(
       const t = ev.target;
       if (termFocus() || (t instanceof Element && t.closest("input, textarea, select, [contenteditable='true'], .monaco-editor"))) return;
       navigate(ev.key === "ArrowLeft" ? "back" : "forward");
+      ev.preventDefault();
+      ev.stopPropagation();
+      return;
+    }
+    // F6 / Shift+F6: the next / previous region (Go menu), in a terminal and the editor too,
+    // as in other IDEs (this listener runs in the capture phase, before xterm and Monaco).
+    if (ev.key === "F6" && !ev.ctrlKey && !ev.altKey && !ev.metaKey && workspace) {
+      runAction(ev.shiftKey ? "focus-region-prev" : "focus-region-next");
       ev.preventDefault();
       ev.stopPropagation();
       return;

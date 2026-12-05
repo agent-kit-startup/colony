@@ -222,6 +222,22 @@ export function cycle(root: PaneNode, id: string, step: 1 | -1): string | null {
   return ids[(i + step + ids.length) % ids.length];
 }
 
+/** The window's keyboard regions in F6 order (u0 U0-20): the rail, the Explorer, the panes,
+ *  the terminal drawer. */
+export type Region = "rail" | "side" | "panes" | "drawer";
+export const REGIONS: readonly Region[] = ["rail", "side", "panes", "drawer"];
+
+/** The region F6 (`step` 1) or Shift+F6 (-1) moves to from `current`, among the `shown` ones
+ *  (in REGIONS order), wrapping. From outside every shown region both go to the panes (else
+ *  the first shown region). Null when no region is shown. */
+export function nextRegion(shown: readonly Region[], current: Region | null, step: 1 | -1): Region | null {
+  const order = REGIONS.filter((r) => shown.includes(r));
+  if (!order.length) return null;
+  const i = current ? order.indexOf(current) : -1;
+  if (i < 0) return order.includes("panes") ? "panes" : order[0];
+  return order[(i + step + order.length) % order.length];
+}
+
 /** The tree with the panes `a` and `b` trading places (unchanged unless both are in it). */
 export function swapPanes(root: PaneNode, a: string, b: string): PaneNode {
   const all = leaves(root);

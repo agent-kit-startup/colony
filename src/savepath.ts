@@ -15,6 +15,9 @@ export const SHORTCUTS: Readonly<Record<string, string>> = {
   terminal: "Ctrl+`",
   "nav-back": "Alt+Left",
   "nav-forward": "Alt+Right",
+  // The window's regions (rail, Explorer, panes, drawer) in turn, the F6 of other IDEs (u0 U0-20).
+  "focus-region-next": "F6",
+  "focus-region-prev": "Shift+F6",
   // The split tree (View → Splits; kit ADR 2026-10-24 amend 2026-11-19 point 4): Ctrl+Alt,
   // clear of Alt+arrows (Back / Forward), Ctrl+digits (the rail), Ctrl+Shift+C / V (terminal
   // copy and paste) and Monaco's Linux keys. paneKey maps the key events to these ids.

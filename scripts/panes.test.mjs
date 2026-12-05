@@ -345,3 +345,29 @@ test("a split is refused when the tree it makes cannot keep the floors", () => {
   assert.equal(fitsBox(splitPane(one, "p1", "down", "p2"), 800, 2 * MIN_PANE_H), false);
   assert.ok(unitBoxes(three).size === 3);
 });
+
+// ---- keyboard regions (u0 finding U0-20) ----
+import { REGIONS, nextRegion } from "../src/panes.ts";
+
+test("F6 walks rail, Explorer, panes, drawer and wraps; Shift+F6 walks back", () => {
+  assert.deepEqual(REGIONS, ["rail", "side", "panes", "drawer"]);
+  const all = REGIONS;
+  const walk = (from, step, n) => {
+    const out = [];
+    let at = from;
+    for (let i = 0; i < n; i++) out.push((at = nextRegion(all, at, step)));
+    return out;
+  };
+  assert.deepEqual(walk("rail", 1, 4), ["side", "panes", "drawer", "rail"]);
+  assert.deepEqual(walk("rail", -1, 4), ["drawer", "panes", "side", "rail"]);
+  // A hidden Explorer and a closed drawer are skipped.
+  assert.equal(nextRegion(["rail", "panes"], "rail", 1), "panes");
+  assert.equal(nextRegion(["rail", "panes"], "panes", 1), "rail");
+  assert.equal(nextRegion(["panes", "rail"], "rail", -1), "panes", "the order is REGIONS', not the caller's");
+  // From outside every region (the top bar, the body): the panes first.
+  assert.equal(nextRegion(all, null, 1), "panes");
+  assert.equal(nextRegion(all, null, -1), "panes");
+  assert.equal(nextRegion(["rail", "side"], null, 1), "rail");
+  assert.equal(nextRegion(["rail", "panes"], "side", 1), "panes", "a region no longer shown counts as outside");
+  assert.equal(nextRegion([], "rail", 1), null);
+});
