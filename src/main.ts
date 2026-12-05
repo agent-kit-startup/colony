@@ -103,8 +103,8 @@ document.getElementById("app")!.innerHTML = `
       <button data-cmd="interactive" title="The engine's own CLI (claude or codex) in a terminal tab, on your login">Open interactive</button>
       <button data-cmd="start-project">Start a project</button>
       <button id="btn-plans" aria-haspopup="menu" aria-expanded="false" title="Plans: view them, or create one in the backlog">Plans<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></button>
-      <button id="btn-top-more" aria-haspopup="menu" aria-expanded="false" title="More agent actions (the ones that do not fit the top bar)" aria-label="More agent actions" hidden><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></button>
     </span>
+    <button id="btn-top-more" aria-haspopup="menu" aria-expanded="false" title="More agent actions (the ones that do not fit the top bar)" aria-label="More agent actions" hidden><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></button>
     <button id="btn-quick" title="Quick open (Ctrl+P)">Go to file</button>
     <button id="btn-editor" title="Open the current file (or the folder) in your editor (Ctrl+Shift+E). Right-click a file in the Explorer for that file.">Open in editor</button>
     <button id="btn-settings" class="icon" title="Settings: skin, title bar, rail, engine, integrations, settings.json" aria-label="Settings"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
@@ -1170,6 +1170,11 @@ function renderStrip(p: Pane) {
       el.addEventListener("click", () => showIn(p, t.id));
       return el;
     });
+  // The pane's accessible name says what it shows (u0 U0-09, partly: a visible label in the
+  // strip waits on the operator, kit ADR 2026-10-24 amend 2026-11-11 point 3 keeps the strip
+  // to Back / Forward and document tabs).
+  const shownTab = p.shown ? tabs.get(p.shown) : undefined;
+  p.el.setAttribute("aria-label", shownTab ? `Pane: ${shownTab.label}` : "Pane: empty");
   // Only the document tabs scroll.
   const docBar = h("div", { class: "tabs-docs" }, ...docs);
   rest.replaceChildren(...(docs.length ? [h("span", { class: "tab-sep" })] : []), docBar);
@@ -3047,6 +3052,8 @@ $("top-actions").querySelector('[data-cmd="start-project"]')!.setAttribute("titl
 function renderTopActions() {
   const bar = $("top-actions");
   bar.hidden = !workspace;
+  // More sits outside the row (u0 U0-10): it hides with it.
+  if (!workspace) $("btn-top-more").hidden = true;
   if (!workspace && document.getElementById("top-more-menu")) closeTopMenus();
   const plan = snapshot.activePlanFile;
   const pr = snapshot.data ? snapshot.now.progress : null;
@@ -3060,7 +3067,10 @@ function renderTopActions() {
 /** The agent actions never scroll sideways: the ones that do not fit fold into the More agent
  *  actions dropdown, from the right, the primary button last. Measured, not a media query:
  *  the custom title bar's menus and window controls take room the native mode does not.
- *  Reads the DOM only (renderTopActions calls it before this section has run). */
+ *  More is a sibling after the clipped row, never inside it (u0 U0-10: inside, it was clipped
+ *  to a stub once every action folded, so Run plan had no way in); a row with every action
+ *  folded is hidden. Reads the DOM only (renderTopActions calls it before this section has
+ *  run). */
 function fitTopActions() {
   const top = document.getElementById("top");
   const bar = document.getElementById("top-actions");
@@ -3070,6 +3080,7 @@ function fitTopActions() {
   const folded = () => items.map((el) => el.classList.contains("folded")).join();
   const before = folded();
   for (const el of items) el.classList.remove("folded");
+  bar.classList.remove("all-folded");
   more.hidden = true;
   const over = () => bar.scrollWidth > bar.clientWidth + 1 || top.scrollWidth > top.clientWidth + 1;
   if (over()) {
@@ -3080,6 +3091,7 @@ function fitTopActions() {
       if (!over()) break;
       el.classList.add("folded");
     }
+    bar.classList.toggle("all-folded", items.every((el) => el.classList.contains("folded")));
   }
   // An open dropdown no longer matches the row (its button folded, or the overflow rows
   // changed): close it. Unchanged (a snapshot event re-rendering): it stays open.
@@ -3129,6 +3141,10 @@ function setTopMenu(btn: HTMLElement, open: boolean, focus = false) {
   dd.style.overflowY = "auto";
   if (focus) dd.querySelector<HTMLButtonElement>("button")?.focus();
 }
+topMoreBtn.addEventListener("click", (ev) => {
+  ev.stopPropagation();
+  setTopMenu(topMoreBtn, topMoreMenu.hidden, ev.detail === 0);
+});
 $("top-actions").addEventListener("click", (ev) => {
   const el = (ev.target as HTMLElement).closest<HTMLElement>("button");
   const dd = TOP_DROPDOWNS.find(([b]) => b === el);
