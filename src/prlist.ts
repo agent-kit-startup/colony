@@ -198,6 +198,88 @@ export function checkRows(rollup: unknown): CheckRow[] {
 
 const PRODUCTION_BASES = new Set(["main", "master", "production", "prod", "release"]);
 
+// ---- GitLab (ADR 2026-12-05 colony-forge-provider-layer) -------------------------------------
+// src-tauri/src/forge/gitlab.rs maps glab JSON into the gh shape above and marks each record with
+// `forge: "gitlab"` and a `gitlab` object (project ids, detailed_merge_status, diverged commits).
+
+/** A record normalized from GitLab (the backend's provider marker). */
+export const isGitLab = (p: unknown): boolean => s(((p ?? {}) as J).forge) === "gitlab";
+
+const gl = (p: J): J => ((p.gitlab ?? {}) as J);
+
+/** The forge CLI the views name in tooltips and hints. */
+export function forgeCli(provider: string): string {
+  return provider === "gitlab" ? "glab" : "gh";
+}
+
+/** The command each view runs, for its tooltip (text only; nothing is run from it). */
+export function forgeTip(provider: string, op: "list" | "view" | "diff" | "web" | "runs" | "rerun"): string {
+  const gitlab = provider === "gitlab";
+  const tips = {
+    list: gitlab ? "glab mr list" : "gh pr list",
+    view: gitlab ? "glab mr view" : "gh pr view",
+    diff: gitlab ? "glab mr diff --raw" : "gh pr diff",
+    web: gitlab ? "glab mr view --web" : "gh pr view --web",
+    runs: gitlab ? "glab ci list" : "gh run list",
+    rerun: gitlab ? "glab api --method POST projects/<id>/pipelines/<id>/retry (failed and canceled jobs)" : "gh run rerun <id> --failed",
+  } as const;
+  return tips[op];
+}
+
+/** The fork chip and the head label's prefix: gh names the head owner, GitLab only the source
+ *  project id (`fork (project 8)`). A missing field counts as a fork (fail closed). */
+export function forkLabel(p: J): { fork: boolean; chip: string; prefix: string } {
+  const fork = p.isCrossRepository !== false;
+  if (!fork) return { fork, chip: "", prefix: "" };
+  if (isGitLab(p)) {
+    const id = gl(p).sourceProjectId;
+    return { fork, chip: id === undefined ? "fork" : `fork (project ${s(id)})`, prefix: "" };
+  }
+  return { fork, chip: "fork", prefix: `${s(((p.headRepositoryOwner ?? {}) as J).login) || "?"}:` };
+}
+
+/** Branches a rebase never rewrites (hostreq.rs `long_lived_branch`). */
+export function longLived(branch: string): boolean {
+  return PRODUCTION_BASES.has(branch) || ["staging", "develop", "development", "dev", "trunk", "next"].includes(branch) || branch.startsWith("release/");
+}
+
+/** Commits the MR's source branch is behind its target (detail only; GitLab's list has none). */
+export function divergedCommits(p: J): number {
+  const n = Number(gl(p).divergedCommitsCount);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/** The rebase-branch card is offered (GitLab, open, same project, not a long-lived source branch,
+ *  and behind or needing a rebase). The host checks it again on the card. */
+export function canRebase(p: J): boolean {
+  if (!isGitLab(p) || s(p.state).toUpperCase() !== "OPEN" || p.isCrossRepository !== false) return false;
+  const head = s(p.headRefName);
+  if (!head || longLived(head)) return false;
+  return s(gl(p).detailedMergeStatus) === "need_rebase" || divergedCommits(p) > 0;
+}
+
+/** The run refs that belong to the open PRs: their head branches, and on GitLab each MR's own
+ *  pipeline ref `refs/merge-requests/<iid>/head`. */
+export function prRunRefs(prs: J[], provider: string): Set<string> {
+  const refs = new Set(prs.map((p) => s(p.headRefName)));
+  if (provider === "gitlab") for (const p of prs) if (Number(p.number) > 0) refs.add(`refs/merge-requests/${Number(p.number)}/head`);
+  return refs;
+}
+
+/** GitLab's own words for why an MR does not merge (detailed_merge_status). */
+const GITLAB_BLOCKERS: Record<string, string> = {
+  need_rebase: "The project merges fast-forward or semi-linear: rebase the source branch first.",
+  ci_must_pass: "The project requires a passing pipeline before the merge.",
+  status_checks_must_pass: "External status checks must pass first.",
+  discussions_not_resolved: "Unresolved threads block the merge.",
+  merge_request_blocked: "Blocked by another merge request.",
+  merge_time: "Scheduled to merge later.",
+  locked_paths: "Locked paths block the merge.",
+  locked_lfs_files: "Locked LFS files block the merge.",
+  title_regex: "The title does not match the project's required pattern.",
+  jira_association_missing: "A Jira issue must be linked first.",
+};
+
 /** Why the merge box offers no Merge, in words (empty: ready). From the detail tab's
  *  `gh pr view` answer. */
 export function mergeBlockers(p: J): string[] {
@@ -217,7 +299,9 @@ export function mergeBlockers(p: J): string[] {
   const review = s(p.reviewDecision).toUpperCase();
   if (review === "CHANGES_REQUESTED") out.push("Changes requested in review.");
   else if (review === "REVIEW_REQUIRED") out.push("A review is required.");
-  if (st === "blocked" && !c.failing.length && review !== "CHANGES_REQUESTED" && review !== "REVIEW_REQUIRED") out.push(`Blocked by the rules of ${base}.`);
+  const glWhy = isGitLab(p) ? GITLAB_BLOCKERS[s(gl(p).detailedMergeStatus)] : undefined;
+  if (glWhy) out.push(glWhy);
+  else if (st === "blocked" && !c.failing.length && review !== "CHANGES_REQUESTED" && review !== "REVIEW_REQUIRED") out.push(`Blocked by the rules of ${base}.`);
   if (st === "checking") out.push("The forge is still working out whether it merges cleanly.");
   return out;
 }

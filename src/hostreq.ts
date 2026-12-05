@@ -1,5 +1,5 @@
 // Host requests (src-tauri/src/hostreq.rs): an agent inside Colony files
-// `"$COLONY_HOST_CLI" request merge-pr|rerun-checks|push-branch|open-pr|update-branch|close-pr ...`;
+// `"$COLONY_HOST_CLI" request merge-pr|rerun-checks|push-branch|open-pr|update-branch|close-pr|rebase-branch ...`;
 // each request is an approval card here (Git tab, Requests). Colony runs the action with the
 // operator's own git / gh login only after Approve is clicked; a production base or branch
 // needs a typed yes. A card about a PR is checked against the forge again at Approve: if the PR
@@ -8,11 +8,12 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { errText, h } from "./api";
 import "./hostreq.css";
+import { forgeTip, forkLabel, isGitLab } from "./prlist";
 import { ago, btn, busy, card, chip, empty } from "./ui";
 
 export interface HostRequest {
   id: string;
-  kind: "merge-pr" | "rerun-checks" | "push-branch" | "open-pr" | "stage-resolved" | "update-branch" | "close-pr";
+  kind: "merge-pr" | "rerun-checks" | "push-branch" | "open-pr" | "stage-resolved" | "update-branch" | "close-pr" | "rebase-branch";
   args: Record<string, unknown>;
   summary: string;
   reason: string;
@@ -103,6 +104,7 @@ class RequestCard {
   private ctxEl = h("div", { class: "hostreq-ctx dim" }, "Loading context…");
   private yes = h("input", { type: "text", placeholder: "type yes", class: "yes" });
   private yesRow = h("div", { class: "prod-confirm", hidden: "" });
+  private openBtn: HTMLButtonElement | null = null;
   private why = h("input", { type: "text", placeholder: "Reason for the agent (optional)", class: "deny-reason" });
   private approveBtn: HTMLButtonElement;
   private denyBtn: HTMLButtonElement;
@@ -119,14 +121,16 @@ class RequestCard {
     this.approveBtn = btn("Approve", () => void this.approve(), { class: "primary", "data-act": "approve" });
     this.denyBtn = btn("Deny", () => void this.deny(), { "data-act": "deny" });
     this.approveBtn.disabled = true;
-    this.yesRow.append(h("span", {}, "Production: "), this.yes);
+    // rebase-branch asks for the typed yes because it rewrites a branch, not for production.
+    this.yesRow.append(h("span", {}, r.kind === "rebase-branch" ? "Rewrites history: " : "Production: "), this.yes);
     const args = Object.entries(r.args)
       .map(([k, v]) => `${k}=${s(v)}`)
       .join(" ");
     const extra: HTMLElement[] = [];
-    if (r.kind === "merge-pr" || r.kind === "update-branch" || r.kind === "close-pr" || (r.kind === "rerun-checks" && r.args.pr)) {
+    if (r.kind === "merge-pr" || r.kind === "update-branch" || r.kind === "close-pr" || r.kind === "rebase-branch" || (r.kind === "rerun-checks" && r.args.pr)) {
       extra.push(btn("View diff", () => void this.diff(), { class: "link", "data-act": "diff" }));
-      extra.push(btn("Open PR", () => void hostApi.open(r.id).catch((e) => this.status(errText(e))), { class: "link", "data-act": "open", title: "gh pr view --web" }));
+      this.openBtn = btn("Open PR", () => void hostApi.open(r.id).catch((e) => this.status(errText(e))), { class: "link", "data-act": "open", title: "gh pr view --web" });
+      extra.push(this.openBtn);
     } else if (r.kind === "push-branch" || r.kind === "open-pr" || r.kind === "stage-resolved") {
       extra.push(btn("View diff", () => void this.diff(), { class: "link", "data-act": "diff" }));
     }
@@ -180,13 +184,15 @@ class RequestCard {
     if (c.error) rows.push(h("div", { class: "hint warn" }, c.error));
     const pr = c.pr;
     if (pr && !pr.error) {
+      const fk = forkLabel(pr);
+      if (this.openBtn && isGitLab(pr)) this.openBtn.title = forgeTip("gitlab", "web");
       rows.push(
         h("div", { class: "row" }, h("strong", { class: "grow ellipsis", title: s(pr.title) }, `#${s(pr.number)} ${s(pr.title)}`), ...(pr.isDraft ? [chip("draft")] : [])),
         h(
           "div",
           { class: "row" },
-          h("span", { class: "mono" }, `${s(pr.baseRefName)} ← ${pr.isCrossRepository === false ? "" : `${s((pr.headRepositoryOwner as J | undefined)?.login) || "?"}:`}${s(pr.headRefName)}`),
-          ...(pr.isCrossRepository === false ? [] : [chip("fork", "chip-failed")]),
+          h("span", { class: "mono" }, `${s(pr.baseRefName)} ← ${fk.prefix}${s(pr.headRefName)}`),
+          ...(fk.fork ? [chip(fk.chip, "chip-failed")] : []),
           ...((pr.author as J | undefined)?.login ? [h("span", { class: "dim" }, `by ${s((pr.author as J).login)}`)] : []),
           chip(`mergeable: ${s(pr.mergeable).toLowerCase() || "?"}`, pr.mergeable === "MERGEABLE" ? "chip-done" : pr.mergeable === "CONFLICTING" ? "chip-failed" : ""),
           ...(pr.mergeStateStatus ? [chip(s(pr.mergeStateStatus).toLowerCase())] : []),
@@ -281,10 +287,10 @@ class RequestCard {
   }
 }
 
-/** The PR a card is about (merge-pr, update-branch, close-pr, rerun-checks --pr), else null:
+/** The PR a card is about (merge-pr, update-branch, close-pr, rebase-branch, rerun-checks --pr), else null:
  *  those cards live in that PR's merge box (git-cicd ADR amend 2026-11-08 point 4). */
 export function requestPr(r: HostRequest): number | null {
-  const n = r.kind === "rerun-checks" ? r.args.pr : r.kind === "merge-pr" || r.kind === "update-branch" || r.kind === "close-pr" ? r.args.number : null;
+  const n = r.kind === "rerun-checks" ? r.args.pr : r.kind === "merge-pr" || r.kind === "update-branch" || r.kind === "close-pr" || r.kind === "rebase-branch" ? r.args.number : null;
   return typeof n === "number" && n > 0 ? n : null;
 }
 
@@ -372,7 +378,7 @@ export class RequestsSection {
     });
     if (!els.length) {
       const hint = hostRequests.spool
-        ? "Nothing waits for you. An agent in a Colony terminal or run files git and forge actions here with \"$COLONY_HOST_CLI\" request merge-pr|rerun-checks|push-branch|open-pr|update-branch|close-pr."
+        ? "Nothing waits for you. An agent in a Colony terminal or run files git and forge actions here with \"$COLONY_HOST_CLI\" request merge-pr|rerun-checks|push-branch|open-pr|update-branch|close-pr|rebase-branch."
         : "Host requests are off: Colony could not create its request spool.";
       this.list.replaceChildren(empty(hint));
     } else {

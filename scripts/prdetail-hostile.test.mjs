@@ -137,6 +137,37 @@ test("the plan preview renders hostile Markdown, frontmatter and to-dos as text"
   assert.ok(links.every(([href, kind]) => kind === "web" ? href.startsWith("https://") : !/^[a-z]+:/i.test(href)), JSON.stringify(links));
 });
 
+test("a hostile GitLab MR renders as text, with its fork project and no promote helper call", async () => {
+  sinks.length = 0;
+  const calls = [];
+  const data = pr(HOSTILE, {
+    forge: "gitlab",
+    title: "Promote staging to main <img src=x onerror=alert(1)>",
+    headRefName: "staging",
+    baseRefName: "main",
+    isCrossRepository: true,
+    changedFiles: 3,
+    gitlab: { sourceProjectId: 8, targetProjectId: 7, detailedMergeStatus: "need_rebase", divergedCommitsCount: 2 },
+  });
+  setInvoke(async (cmd, args) => {
+    calls.push(cmd);
+    if (cmd === "forge_pr_detail") return { ...data, number: args.number };
+    if (cmd === "forge_pr_diff") return "";
+    return null;
+  });
+  const view = new PrDetailView(42, { status() {}, onLink() {}, onResolve() {}, onCard() {}, attachBox() {}, detachBox() {}, setLabel() {} });
+  await view.reload();
+  assertInert(view.el, "GitLab MR detail");
+  const text = view.el.textContent;
+  assert.ok(text.includes("<img src=x onerror=alert(1)>"), "the title stays text");
+  assert.ok(text.includes("fork (project 8)"), "the fork names its source project");
+  assert.ok(text.includes("3 files") && !text.includes("+ −") && !text.includes("+undefined"), "no invented line counts");
+  assert.ok(text.includes("2 commit(s) behind main"));
+  assert.ok(text.includes("not available on GitLab yet"), "the kit preflight says so");
+  assert.ok(!calls.includes("kit_promote_rules"), "and is never called");
+  assert.ok(!elements(view.el).some((el) => el.dataset.act === "update-branch" || el.dataset.act === "rebase-branch"), "no rebase of a long-lived branch, no update-branch");
+});
+
 test("the harness sees a sink when one is written (the checks above can fail)", () => {
   sinks.length = 0;
   const el = document.createElement("div");
