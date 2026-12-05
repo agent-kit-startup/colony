@@ -131,6 +131,8 @@ button.has-icon { display: inline-flex; align-items: center; gap: 4px; }
    carries the group's separator line. */
 #btn-top-more { display: inline-flex; align-items: center; justify-content: center; position: relative; margin-right: 8px; }
 #btn-top-more::after { content: ""; position: absolute; top: -5px; bottom: -5px; right: -9px; width: 1px; background: var(--border); }
+#top.tight #ws-name { min-width: 4ch; }
+#top.tight #ws-name .ws-parent { display: none; }
 #top-actions:has(+ #btn-top-more:not([hidden])) { border-right: 0; padding-right: 0; margin-right: -2px; }
 #btn-top-more[hidden] { display: none; }
 #btn-top-more svg { width: 16px; height: 16px; }
@@ -1087,6 +1089,7 @@ button.now-meta-btn:hover .now-meta-value { text-decoration: underline; color: v
 .act-list, .health-list { display: grid; column-gap: var(--mc-space-md); min-width: 0; }
 .act-list { grid-template-columns: max-content minmax(0, 1fr) max-content; }
 .act-list > .act-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+.act-row > :first-child, .health-row > :first-child { justify-self: start; }
 .health-card { container: health / inline-size; }
 .health-list { grid-template-columns: max-content fit-content(18ch) minmax(0, 1fr); }
 .health-list > .health-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; row-gap: 2px; }

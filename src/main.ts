@@ -3111,6 +3111,7 @@ function fitTopActions() {
   const before = folded();
   for (const el of items) el.classList.remove("folded");
   bar.classList.remove("all-folded");
+  top.classList.remove("tight");
   more.hidden = true;
   const over = () => bar.scrollWidth > bar.clientWidth + 1 || top.scrollWidth > top.clientWidth + 1;
   if (over()) {
@@ -3122,6 +3123,10 @@ function fitTopActions() {
       el.classList.add("folded");
     }
     bar.classList.toggle("all-folded", items.every((el) => el.classList.contains("folded")));
+    // Every action folded and still too wide (942 px with the custom title bar's menus): the
+    // parent path goes and the folder field may shrink under its readable floor, so the window
+    // controls stay on screen.
+    if (over()) top.classList.add("tight");
   }
   // An open dropdown no longer matches the row (its button folded, or the overflow rows
   // changed): close it. Unchanged (a snapshot event re-rendering): it stays open.
