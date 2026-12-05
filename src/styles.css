@@ -287,6 +287,8 @@ button.icon { padding: 0 6px; background: transparent; border-color: transparent
 .pane-divider { flex: none; background: var(--border); position: relative; z-index: 1; }
 .pane-divider[data-dir="right"] { width: 1px; cursor: col-resize; }
 .pane-divider[data-dir="down"] { height: 1px; cursor: row-resize; }
+/* While a splitter drags (main.ts splitter), nothing is selectable. */
+body.splitter-drag { -webkit-user-select: none; user-select: none; }
 /* A wider grab area than the 1px line. */
 .pane-divider::after { content: ""; position: absolute; inset: 0; }
 .pane-divider[data-dir="right"]::after { left: -3px; right: -3px; }

@@ -2004,6 +2004,10 @@ function splitter(el: HTMLElement, size: (dx: number, dy: number) => void) {
     let dy = 0;
     let frame = 0;
     let done = false;
+    // No text selection while dragging (a selection under the pointer turned the next press
+    // into a native drag of the selected text, which cancels the pointer mid-drag).
+    down.preventDefault();
+    document.body.classList.add("splitter-drag");
     try {
       el.setPointerCapture(down.pointerId);
     } catch {
@@ -2021,6 +2025,7 @@ function splitter(el: HTMLElement, size: (dx: number, dy: number) => void) {
     const up = () => {
       if (done) return;
       done = true;
+      document.body.classList.remove("splitter-drag");
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
