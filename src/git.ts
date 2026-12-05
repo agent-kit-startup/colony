@@ -217,6 +217,8 @@ export class GitView {
   private repoInfo = h("div", { class: "git-repo-info" });
   private graph = new CommitGraph();
   private grid: HTMLElement;
+  /** The Working tree tile, first in the side column until the extras go before it. */
+  private work: HTMLElement;
   private extras: { el: HTMLElement; refresh?: () => void }[] = [];
   private dirty = true;
   visible = false;
@@ -225,7 +227,15 @@ export class GitView {
     const work = h("section", { class: "card git-work bento-tile bento-work" }, h("div", { class: "card-title" }, "Working tree"));
     this.panel = new GitPanel(work, status, onCommitted);
     this.ship = new ShipLaneTile(ship);
-    this.grid = h("div", { class: "cv-body git-bento", "aria-label": "Git e CI/CD" }, this.ship.el, this.repo, work, this.prodCard(ship));
+    // Two column wrappers, each flowing on its own from a 900px view (one column below it,
+    // in the same reading order): src/styles.css .git-bento.
+    this.work = work;
+    this.grid = h(
+      "div",
+      { class: "cv-body git-bento", "aria-label": "Git e CI/CD" },
+      h("div", { class: "bento-col bento-col-main" }, this.ship.el, this.repo),
+      h("div", { class: "bento-col bento-col-side" }, work, this.prodCard(ship)),
+    );
     this.el = h("div", { class: "cv cv-git" }, this.grid);
     this.repo.append(card("Repository", this.repoInfo, this.graph.el));
     snapshot.on((why) => {
@@ -256,11 +266,11 @@ export class GitView {
     return JSON.stringify([g.branch, g.dirty, g.dirtyCount, g.lastCommit, g.ahead, g.behind]);
   }
 
-  /** Extra tiles right after the Ship lane (host requests, pull requests), refreshed on show. */
+  /** Extra tiles at the head of the side column (host requests, pull requests), refreshed on show. */
   addSections(...extras: { el: HTMLElement; refresh?: () => void }[]) {
     this.extras.push(...extras);
     for (const x of extras) x.el.classList.add("bento-tile", "bento-side");
-    this.ship.el.after(...extras.map((x) => x.el));
+    this.work.before(...extras.map((x) => x.el));
   }
 
   show() {

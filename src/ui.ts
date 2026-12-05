@@ -202,7 +202,9 @@ export function cardHeader(head: CardHead): HTMLElement {
   return h(
     "div",
     { class: "card-header" },
-    h("span", { class: "card-title" }, ...(kind ? [icon(kind)] : []), head.title),
+    // The title text in its own box: it ellipsizes in a narrow card instead of painting
+    // under the aside (Open HANDOFF, the state pill).
+    h("span", { class: "card-title" }, ...(kind ? [icon(kind)] : []), h("span", { class: "card-title-text" }, head.title)),
     ...(head.aside?.length ? [h("span", { class: "card-aside" }, ...head.aside)] : []),
   );
 }

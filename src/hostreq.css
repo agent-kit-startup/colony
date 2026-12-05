@@ -28,8 +28,28 @@ button.pr-filter { padding: 2px 8px; font-size: var(--mc-chrome-subtitle-size); 
 button.pr-filter.on { border-color: var(--blue); color: var(--text-primary); }
 .pr-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 6px; margin-bottom: 4px; border: 1px solid var(--border); border-radius: var(--mc-radius-chrome); }
 .pr-bulk[hidden] { display: none; }
-.pr-list { display: flex; flex-direction: column; gap: 2px; }
-.pr-row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto auto auto auto; align-items: center; gap: 6px; padding: 3px 6px; border: 1px solid transparent; border-radius: var(--mc-radius-chrome); min-width: 0; }
+/* One column template for the whole list (rows are subgrids), so select, number, author,
+   checks, state and action line up across rows and an absent Bot chip or action leaves its
+   own cell empty instead of shifting the row. The title is the only flexible track, with a
+   16ch floor; as the list narrows it drops author/age first, then the checks chip, then
+   moves the action under the title and drops the state chip, never the title (container `prlist`, the list's own width). */
+.pr-list { container: prlist / inline-size; display: grid; grid-template-columns: auto auto minmax(min(16ch, 100%), 1fr) auto auto auto auto auto; column-gap: 6px; row-gap: 2px; align-items: center; }
+.pr-list > :not(.pr-row) { grid-column: 1 / -1; }
+.pr-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; padding: 3px 6px; border: 1px solid transparent; border-radius: var(--mc-radius-chrome); min-width: 0; }
+.pr-row > .pr-select { grid-column: 1; }
+.pr-row > .pr-num { grid-column: 2; justify-self: start; }
+.pr-row > .pr-title { grid-column: 3; }
+.pr-row > .pr-meta { grid-column: 4; }
+.pr-row > .pr-bot { grid-column: 5; }
+.pr-row > .pr-checks { grid-column: 6; justify-self: start; }
+.pr-row > .pr-state { grid-column: 7; justify-self: start; }
+.pr-row > .pr-act { grid-column: 8; justify-self: end; }
+@container prlist (max-width: 640px) { .pr-row > .pr-meta { display: none; } }
+@container prlist (max-width: 440px) { .pr-row > .pr-checks { display: none; } }
+/* A narrow list (a pane of ~300px) moves the action under the title, so the row never
+   overflows its tile. */
+@container prlist (max-width: 400px) { .pr-row > .pr-act { grid-column: 3 / -1; grid-row: 2; justify-self: start; } }
+@container prlist (max-width: 360px) { .pr-row > .pr-state { display: none; } }
 .pr-row:hover { border-color: var(--border); }
 .pr-row.is-selected, .pr-row:focus-within { border-color: var(--blue); }
 .pr-row .pr-title { min-width: 0; }

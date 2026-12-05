@@ -6,6 +6,8 @@
 .ship-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: 12px; padding: 7px 10px; border: 1px solid var(--border); border-radius: var(--mc-radius); background: var(--bg-card); min-width: 0; }
 .ship-row.is-red { border-color: var(--red); }
 .ship-row.is-yellow { border-color: var(--yellow); }
+/* Label + state word: one fixed column (the state starts at the same x on every row). */
+.ship-row-head { display: inline-flex; align-items: baseline; gap: 8px; flex: none; min-width: 0; }
 .ship-row-label { font-weight: 600; color: var(--text-primary); min-width: 120px; }
 .ship-row-state { font-size: var(--mc-chrome-meta-size); color: var(--text-muted); }
 .ship-row-state.is-green { color: var(--green); }
@@ -13,7 +15,7 @@
 .ship-row-state.is-red { color: var(--red); }
 .ship-row-detail { color: var(--text-secondary); flex: 1 1 180px; min-width: 0; overflow-wrap: anywhere; }
 .ship-row-cmd { font-family: var(--mc-font-mono); font-size: 11px; color: var(--text-secondary); overflow-wrap: anywhere; }
-.ship-row-acts { display: inline-flex; gap: 6px; margin-left: auto; }
+.ship-row-acts { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
 /* The status line (plan colony-git-tab-forge-ux r5): one line, the state is the 1px border
    colour only. */
 .ship-line { display: flex; align-items: center; gap: 8px; font-size: 12px; padding: 5px 10px; border: 1px solid var(--border); border-radius: var(--mc-radius); min-width: 0; }
