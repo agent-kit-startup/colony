@@ -54,7 +54,7 @@ import { type ColonyAction, CommandPalette } from "./palette";
 import { readiness } from "./readiness";
 import { paneKey, SHORTCUTS, saveAsInitial, saveAsTarget, shortcutRows } from "./savepath";
 import { closeShortcutsPanel, openShortcutsPanel } from "./shortcuts";
-import { railFit, type RailFit } from "./railfit";
+import { railFit, type RailFit, railHidden } from "./railfit";
 import { RAIL_GAME, railGameShown, railKeyTarget, railOnScreen } from "./railgame";
 import { ReviewView } from "./review";
 import { type Run, runs } from "./runs";
@@ -114,7 +114,7 @@ document.getElementById("app")!.innerHTML = `
       <button class="win-close" title="Close" aria-label="Close"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
     </span>
   </header>
-  <nav id="rail" aria-label="Views"><div id="rail-scroll" class="rail-group"></div><div id="rail-bottom" class="rail-group" role="group" aria-label="Static kit content"></div></nav>
+  <nav id="rail" aria-label="Views"><div id="rail-cue-top" class="rail-cue" aria-hidden="true" hidden></div><div id="rail-scroll" class="rail-group"></div><div id="rail-cue-bottom" class="rail-cue" aria-hidden="true" hidden></div><div id="rail-bottom" class="rail-group" role="group" aria-label="Static kit content"></div></nav>
   <aside id="side">
     <div class="side-head"><span>Explorer</span><button id="tree-refresh" class="icon" title="Refresh"></button></div>
     <div id="tree"></div>
@@ -1060,18 +1060,29 @@ function openRail(r: RailItem) {
 }
 
 /** The rail's main group scrolls at any window height: an edge with items out of view gets a
- *  fade and a 1px line in the border colour (`.fade-top` / `.fade-bottom`). The bottom group
- *  never scrolls. */
+ *  fade and a 1px line in the border colour (`.fade-top` / `.fade-bottom`), and a cue over that
+ *  edge with a chevron and the number of items it hides (u0 U0-19: the fade alone read as a
+ *  rendering glitch). The cue takes no layout space and no pointer (the wheel still scrolls
+ *  the rail under it); the scroll padding keeps an item scrolled into view clear of it. The
+ *  bottom group never scrolls. */
+const RAIL_CUE_PX = 18;
 function railFade() {
   const rail = $("rail-scroll");
   // Measured on the items, not the scroll range: the rail's own padding may stay out of view
   // while every item is in it (scrollIntoView stops at the item).
-  const items = rail.querySelectorAll<HTMLElement>(".rail-item");
-  const box = rail.getBoundingClientRect();
-  const top = !!items.length && items[0].getBoundingClientRect().top < box.top - 0.5;
-  const bottom = !!items.length && items[items.length - 1].getBoundingClientRect().bottom > box.bottom + 0.5;
-  rail.classList.toggle("fade-top", top);
-  rail.classList.toggle("fade-bottom", bottom);
+  const items = [...rail.querySelectorAll<HTMLElement>(".rail-item")].map((el) => el.getBoundingClientRect());
+  const hid = railHidden(rail.getBoundingClientRect(), items, RAIL_CUE_PX);
+  rail.classList.toggle("fade-top", hid.fadeTop);
+  rail.classList.toggle("fade-bottom", hid.fadeBottom);
+  railCue($("rail-cue-top"), "up", hid.above);
+  railCue($("rail-cue-bottom"), "down", hid.below);
+}
+function railCue(el: HTMLElement, dir: "up" | "down", n: number) {
+  const sig = n ? `${dir}${n}` : "";
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
+  el.hidden = !n;
+  el.replaceChildren(...(n ? [icon(dir, "rail-cue-svg"), h("span", { class: "rail-cue-n" }, String(n))] : []));
 }
 $("rail-scroll").addEventListener("scroll", railFade, { passive: true });
 new ResizeObserver(railFade).observe($("rail-scroll"));
@@ -5255,6 +5266,9 @@ async function runSmoke(root: string, info: StartupInfo, bootLayout: LayoutSetti
       rail.scrollTop = 0;
       railFade();
       const atTop = { fadeTop: rail.classList.contains("fade-top"), fadeBottom: rail.classList.contains("fade-bottom") };
+      // The cue over a faded edge counts the items it hides (u0 U0-19); none at the top here.
+      const cue = (id: string) => ($(id).hidden ? 0 : Number($(id).querySelector(".rail-cue-n")?.textContent ?? -1));
+      const cueTop = { up: cue("rail-cue-top"), down: cue("rail-cue-bottom") };
       const overflow = rail.scrollHeight > rail.clientHeight + 1;
       // Each item in view inside its own group (the main group scrolls, the bottom one never).
       const reach = railEls().map((el) => {
@@ -5265,6 +5279,8 @@ async function runSmoke(root: string, info: StartupInfo, bootLayout: LayoutSetti
       });
       railFade();
       const atEnd = { fadeTop: rail.classList.contains("fade-top") === overflow, fadeBottom: !rail.classList.contains("fade-bottom") };
+      const cueEnd = { up: cue("rail-cue-top"), down: cue("rail-cue-bottom") };
+      const cueOk = cueTop.up === 0 && (cueTop.down > 0) === overflow && (cueEnd.up > 0) === overflow && cueEnd.down === 0;
       // The active item scrolls into view on a view change (Cockpit, at the top, then Colony,
       // the last item of the main group).
       showTab("mission");
@@ -5281,7 +5297,7 @@ async function runSmoke(root: string, info: StartupInfo, bootLayout: LayoutSetti
       const b = rail.getBoundingClientRect();
       const activeInView = c.top >= b.top - 1 && c.bottom <= b.bottom + 1;
       const heights = railEls().map((el) => Math.round(el.getBoundingClientRect().height));
-      return { railHeight: rail.clientHeight, overflow, atTop, atEnd, fadeOk: atTop.fadeTop === false && atTop.fadeBottom === overflow && atEnd.fadeTop && atEnd.fadeBottom, reachable: reach.every(Boolean), activeInView, bottomPinned, minItem: Math.min(...heights) };
+      return { railHeight: rail.clientHeight, overflow, atTop, atEnd, fadeOk: atTop.fadeTop === false && atTop.fadeBottom === overflow && atEnd.fadeTop && atEnd.fadeBottom, cueTop, cueEnd, cueOk, reachable: reach.every(Boolean), activeInView, bottomPinned, minItem: Math.min(...heights) };
     };
     $("shell").style.width = "1024px";
     $("shell").style.height = "600px";
@@ -5293,7 +5309,7 @@ async function runSmoke(root: string, info: StartupInfo, bootLayout: LayoutSetti
     await wait(150);
     railFade();
     showTab("mission");
-    const railSmallOk = Object.values(railSmall).every((v) => v.fadeOk && v.reachable && v.activeInView && v.bottomPinned);
+    const railSmallOk = Object.values(railSmall).every((v) => v.fadeOk && v.cueOk && v.reachable && v.activeInView && v.bottomPinned);
     await log("rail-scroll-1024x600", railSmallOk, { emulated: "shell held at 1024x600 px", ...railSmall });
     // Plan colony-rail-labels-whole-words: no label breaks inside a word ("Processe/s"), none
     // runs past its item, and the rail never scrolls sideways, at the window size and at 1024x600.
