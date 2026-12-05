@@ -288,7 +288,8 @@ fn config_provider(top: &Path) -> Option<String> {
 /// Resolve the provider of the repository that holds `cwd`.
 pub fn resolve_dir(cwd: &Path) -> Resolved {
     let top = gitops::git(cwd, &["rev-parse", "--show-toplevel"]).map(|t| PathBuf::from(t.trim())).unwrap_or_else(|_| cwd.to_path_buf());
-    let remote = gitops::git(cwd, &["config", "--get", "remote.origin.url"]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    // `remote get-url` applies url.<base>.insteadOf rewrites, as gh and glab see the URL.
+    let remote = gitops::git(cwd, &["remote", "get-url", "origin"]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     resolve(config_provider(&top).as_deref(), remote.as_deref())
 }
 
@@ -714,6 +715,11 @@ mod tests {
         let r = resolve_dir(&dir.join(".cursor"));
         assert_eq!(r.provider, Provider::GitLab, "read from the repository top");
         assert!(r.hint.is_some());
+        // An insteadOf shorthand resolves through the rewrite, as the forge CLI sees it.
+        std::fs::remove_file(dir.join(".cursor/agent-kit.config.json")).unwrap();
+        g(&["config", "url.https://github.com/.insteadOf", "gh:"]);
+        g(&["remote", "set-url", "origin", "gh:o/r.git"]);
+        assert_eq!(resolve_dir(&dir), Resolved { provider: Provider::GitHub, host: Some("github.com".into()), hint: None });
         let _ = std::fs::remove_dir_all(&dir);
     }
 

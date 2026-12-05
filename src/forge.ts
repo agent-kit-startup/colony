@@ -168,6 +168,8 @@ export class PullRequestsSection {
     const close = bulkTargets(this.prs, this.selected, "close-pr");
     const ub = btn(`Update branch (${upd.length})`, () => void this.bulk("update-branch", upd, ub), { "data-act": "bulk-update-branch", title: "One update-branch card per selected PR that is behind its base, filed one after another" });
     ub.disabled = !upd.length;
+    // update-branch is GitHub-only (GitLab's rebase is its own card, one MR at a time).
+    ub.hidden = this.provider === "gitlab";
     const cl = btn(`Close (${close.length})`, () => void this.bulk("close-pr", close, cl), { "data-act": "bulk-close", title: "One close-pr card per selected PR (branches kept, so a reopen undoes it)" });
     const clear = btn("Clear", () => {
       this.selected.clear();
