@@ -57,8 +57,8 @@ export interface RailHidden {
    *  `.fade-bottom`). */
   fadeTop: boolean;
   fadeBottom: boolean;
-  /** Items the cue at that edge stands for (0: no cue): those out of view plus those under the
-   *  cue (`cue` px at the faded edge). */
+  /** Items the cue at that edge stands for (0: no cue): each item whose middle is out of view
+   *  or under the cue (`cue` px at the faded edge), at least 1 while the edge fades. */
   above: number;
   below: number;
 }
@@ -70,8 +70,9 @@ export interface RailHidden {
 export function railHidden(box: VSpan, items: VSpan[], cue = 0): RailHidden {
   const fadeTop = !!items.length && items[0].top < box.top - SLACK;
   const fadeBottom = !!items.length && items[items.length - 1].bottom > box.bottom + SLACK;
-  const above = fadeTop ? items.filter((r) => r.top < box.top + cue - SLACK).length : 0;
-  const below = fadeBottom ? items.filter((r) => r.bottom > box.bottom - cue + SLACK).length : 0;
+  const mid = (r: VSpan) => (r.top + r.bottom) / 2;
+  const above = fadeTop ? Math.max(1, items.filter((r) => mid(r) < box.top + cue).length) : 0;
+  const below = fadeBottom ? Math.max(1, items.filter((r) => mid(r) > box.bottom - cue).length) : 0;
   return { fadeTop, fadeBottom, above, below };
 }
 

@@ -67,26 +67,32 @@ test("every item in view: no fade, no cue", () => {
   assert.deepEqual(railHidden({ top: 0, bottom: 700 }, [], 18), { fadeTop: false, fadeBottom: false, above: 0, below: 0 });
 });
 
-test("the h600 rail (13 items in 480px): the bottom cue counts the items out of view and the one under it", () => {
-  // Items end at 51, 97, ..., 465 (10th), 511 (11th): the 11th to 13th run past 480, and the
-  // 10th ends under the 18px cue (past 462).
+test("the h600 rail (13 items in 480px): the bottom cue counts the items out of view", () => {
+  // Items end at 51, 97, ..., 465 (10th), 511 (11th): the 11th to 13th run past 480. The 10th
+  // ends under the 18px cue (past 462) but its middle (443) is in view: it is not counted.
   const hid = railHidden({ top: 0, bottom: 480 }, items(13), 18);
   assert.equal(hid.fadeTop, false);
   assert.equal(hid.fadeBottom, true);
   assert.equal(hid.above, 0);
-  assert.equal(hid.below, 4);
-  // Without a cue only the items past the edge count.
-  assert.equal(railHidden({ top: 0, bottom: 480 }, items(13), 0).below, 3);
+  assert.equal(hid.below, 3);
+  // A taller cue covers the 10th item's middle too.
+  assert.equal(railHidden({ top: 0, bottom: 480 }, items(13), 40).below, 4);
 });
 
 test("scrolled to the end: the top cue counts what scrolled away, the bottom has none", () => {
-  // The last item ends at 473; the first three start above 0, the 4th (top 15) is under the cue.
+  // The last item ends at 473. Middles of the first four: -101, -55, -9, 37: three above 18.
   const all = items(13).map((r) => ({ top: r.top - 130, bottom: r.bottom - 130 }));
   const hid = railHidden({ top: 0, bottom: 480 }, all, 18);
   assert.equal(hid.fadeTop, true);
   assert.equal(hid.fadeBottom, false);
-  assert.equal(hid.above, 4);
+  assert.equal(hid.above, 3);
   assert.equal(hid.below, 0);
+});
+
+test("an edge that fades always gets a cue of at least 1", () => {
+  // The last item runs 2px past the edge, its middle in view.
+  const hid = railHidden({ top: 0, bottom: 100 }, [{ top: 0, bottom: 48 }, { top: 50, bottom: 102 }], 18);
+  assert.deepEqual([hid.fadeBottom, hid.below], [true, 1]);
 });
 
 test("scrolled half way: both edges fade, each cue counts its own side", () => {
