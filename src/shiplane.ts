@@ -168,12 +168,13 @@ export class ShipLaneTile {
     if (act) acts.push(btn(act.label, () => this.host.request(act.action, act.label), { class: "primary", "data-act": `ship-${act.action.kind}`, title: act.tip }));
     const step = slashStep(text);
     if (step) acts.push(btn("Run", () => this.host.launch(step.name, `Ship lane: ${s(r.label) || s(r.id)}`, step.arg), { class: act ? "" : "primary", "data-act": "ship-run", title: `Open your agent already running /${step.name}${step.name.endsWith("-prod") ? " (asks first; its production gate in the session is the yes)" : ""}` }));
-    if (text) acts.push(btn("Copy", () => this.host.copy(text, text), { class: step ? "link" : "", "data-act": "ship-copy", title: `Copy for the ${s(next.destination) || "terminal"}` }));
+    // Copy is a text link in every row (one style); Merge, Re-run, Open PR and Run are buttons.
+    if (text) acts.push(btn("Copy", () => this.host.copy(text, text), { class: "link", "data-act": "ship-copy", title: `Copy for the ${s(next.destination) || "terminal"}` }));
     const el = h(
       "li",
       { class: `ship-row is-${tone}` },
-      h("span", { class: "ship-row-label" }, s(r.label) || s(r.id)),
-      h("span", { class: `ship-row-state is-${tone}` }, label),
+      // Label and state word as one column: the state never floats away from its label.
+      h("span", { class: "ship-row-head" }, h("span", { class: "ship-row-label" }, s(r.label) || s(r.id)), h("span", { class: `ship-row-state is-${tone}` }, label)),
       h("span", { class: "ship-row-detail" }, s(r.detail)),
       ...(text ? [h("code", { class: "ship-row-cmd" }, text)] : []),
       ...(acts.length ? [h("span", { class: "ship-row-acts" }, ...acts)] : []),

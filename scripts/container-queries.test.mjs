@@ -1,0 +1,126 @@
+// Container-first layout contract (kit plan colony-ux-panes-bento-rail u1): what sizes content
+// inside a centre view reads the view's own box (the named size container `cv` on
+// `.pane-views > .view.cv`, or a nearer named container), never the window. A width or height
+// @media may only size the shell chrome around the centre (an explicit allowlist below), so a
+// new rule scoped to a view (`.cv-*`, `.mission-fold`, `.git-bento`, `.gg-*`, `.pr-*`, ...)
+// fails here. Run: pnpm test
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const src = join(dirname(fileURLToPath(import.meta.url)), "..", "src");
+const sheets = readdirSync(src).filter((f) => f.endsWith(".css")).sort();
+const read = (f) => readFileSync(join(src, f), "utf8");
+
+/** Comments and strings out (a brace in either must not count), same offsets not needed. */
+function strip(css) {
+  return css.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, '""');
+}
+
+/** A flat CSS parse: rules with their selector, at-rules with their prelude and children. */
+function parse(css) {
+  let i = 0;
+  function block() {
+    const out = [];
+    let start = i;
+    while (i < css.length) {
+      const c = css[i];
+      if (c === "}") {
+        i++;
+        return out;
+      }
+      if (c === ";") {
+        i++;
+        start = i;
+        continue;
+      }
+      if (c === "{") {
+        const head = css.slice(start, i).trim();
+        i++;
+        if (head.startsWith("@")) {
+          const m = /^@([\w-]+)\s*([\s\S]*)$/.exec(head);
+          out.push({ at: m[1], prelude: m[2].trim(), children: block() });
+        } else {
+          skipBody();
+          out.push({ selector: head });
+        }
+        start = i;
+        continue;
+      }
+      i++;
+    }
+    return out;
+  }
+  // A declaration block (no nesting in Colony's sheets; a nested brace is still balanced).
+  function skipBody() {
+    let depth = 1;
+    while (i < css.length && depth > 0) {
+      if (css[i] === "{") depth++;
+      else if (css[i] === "}") depth--;
+      i++;
+    }
+  }
+  return block();
+}
+
+/** A media prelude that reads the viewport's size (width, height, inline/block size, ratio). */
+const sizeMedia = (prelude) => /\b(?:min-|max-)?(?:device-)?(?:width|height|inline-size|block-size|aspect-ratio)\b/.test(prelude);
+
+/** Shell chrome around the centre: the only selectors a viewport-size @media may hold. */
+const SHELL = /^#(?:shell|top|top-actions|rail|side|status|btn-[a-z-]+)(?:\[[^\]]*\])?(?::[a-z-]+(?:\([^)]*\))?)*$/;
+const shellOnly = (selector) =>
+  selector
+    .split(",")
+    .every((one) => one.trim().split(/\s*[>+~]\s*|\s+/).filter(Boolean).every((compound) => SHELL.test(compound)));
+
+/** Every rule under a viewport-size @media whose selector is not shell chrome. */
+function viewportSizedInCentre(css) {
+  const bad = [];
+  const walk = (nodes, media) => {
+    for (const n of nodes) {
+      if (n.at) walk(n.children, n.at === "media" && sizeMedia(n.prelude) ? n.prelude : media);
+      else if (media && !shellOnly(n.selector)) bad.push(`@media ${media} { ${n.selector} }`);
+    }
+  };
+  walk(parse(strip(css)), null);
+  return bad;
+}
+
+test("no viewport-size @media sizes anything inside a centre view", () => {
+  for (const f of sheets) assert.deepEqual(viewportSizedInCentre(read(f)), [], `src/${f}: use @container cv (the view's box) instead`);
+});
+
+test("the contract catches the rules it replaced, in any sheet shape", () => {
+  // The five width rules of origin/main a28e88a (src/styles.css), in their own shapes.
+  const old = [
+    "@media (min-width: 1024px) {\n  .cv-mission { overflow: auto; }\n  .mission-fold > .hero { grid-area: now; }\n}",
+    "@media (min-width: 1700px) { .git-bento > .bento-side, .git-bento > .bento-prod { grid-column: span 2; } }",
+    "@media (max-width: 1100px) { .git-bento { grid-template-columns: minmax(0, 1fr); } }",
+    "@media (max-width: 1100px) { .gg-author { display: none; } }",
+    "@media (max-width: 1100px) { .cf-main { grid-template-columns: minmax(0, 1fr); } }",
+    "@media screen and (width < 800px) { .pr-row > .pr-meta { display: none; } }",
+    "@media (max-height: 700px) { #shell .cv-body { gap: 4px; } }",
+  ];
+  for (const css of old) assert.equal(viewportSizedInCentre(css).length > 0, true, css);
+  // A comment with a brace inside a block, and a string with one, do not confuse the parse.
+  assert.equal(viewportSizedInCentre("@media (max-width: 380px) { .a { b: c; } /* x { y } */\n.chats-sub { padding: 0; } }").length, 2);
+  assert.deepEqual(viewportSizedInCentre('.x::after { content: "}"; } @media (max-width: 900px) { #btn-quick, #btn-editor { display: none; } }'), []);
+  // Shell chrome and non-size media stay allowed.
+  assert.deepEqual(viewportSizedInCentre("@media (max-width: 1100px) { #shell { --side-w: 190px; } }"), []);
+  assert.deepEqual(viewportSizedInCentre("@media (prefers-reduced-motion: reduce) { .gate.flash { animation: none; } }"), []);
+  assert.deepEqual(viewportSizedInCentre("@container cv (min-width: 820px) { .mission-fold { display: grid; } }"), []);
+});
+
+test("each centre view is the named size container cv, and the views query it", () => {
+  const css = read("styles.css");
+  assert.match(css, /\.pane-views > \.view\.cv \{ container: cv \/ size; \}/);
+  // Mission home: the 2x2 fold from an 820 x 560 view, one column below (no auto-fill middle).
+  assert.match(css, /@container cv \(min-width: 820px\) and \(min-height: 560px\) \{[\s\S]*?\.mission-fold \{[^}]*grid-template-areas: "now attention" "flight queue"/);
+  assert.match(css, /\.mission-fold \{ display: grid; grid-template-columns: minmax\(0, 1fr\);/);
+  assert.doesNotMatch(css, /\.mission-fold \{[^}]*auto-fill/);
+  // Git/CI bento: one column, two tracks from 900, the wide variant from 1500.
+  assert.match(css, /@container cv \(min-width: 900px\) \{[\s\S]*?\.git-bento \{ grid-template-columns: minmax\(480px, 1\.4fr\) minmax\(400px, 1fr\); \}/);
+  assert.match(css, /@container cv \(min-width: 1500px\) \{ \.git-bento \{ grid-template-columns: minmax\(0, 1\.6fr\) minmax\(560px, 1fr\); \} \}/);
+});

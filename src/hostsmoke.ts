@@ -202,7 +202,7 @@ export async function gitCicdSmoke(c: SmokeCtx) {
     await c.log(
       "ship-lane-tile",
       live() &&
-        bento?.firstElementChild === t &&
+        bento?.querySelector(".bento-tile") === t &&
         ["release-close", "staging-main", "tag-ci", "staging-sync"].every((id) => ids.includes(id)) &&
         acts("release-close").includes("ship-merge-pr") &&
         acts("staging-main").includes("ship-open-pr") &&
