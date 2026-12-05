@@ -181,7 +181,7 @@ button.has-icon { display: inline-flex; align-items: center; gap: 4px; }
 .rail-cue[hidden] { display: none; }
 #rail-cue-top { margin-bottom: -18px; border-bottom: 1px solid var(--border); }
 #rail-cue-bottom { margin-top: -18px; border-top: 1px solid var(--border); }
-.rail-cue-svg { width: 12px; height: 12px; flex: none; }
+.rail-cue-svg { width: 16px; height: 16px; flex: none; }
 /* The bottom group's own 1px line is the separator (and the fade edge of the main group above it). */
 #rail-bottom { flex: none; border-top: 1px solid var(--border); }
 #rail-bottom:empty { display: none; }
