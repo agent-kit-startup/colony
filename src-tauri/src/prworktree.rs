@@ -86,7 +86,10 @@ pub fn pr_worktree(root: &Path, pr: &Value) -> Result<PrWorktree, String> {
     let pr_ref = format!("refs/remotes/origin/pr/{n}");
     let base_ref = format!("refs/remotes/origin/{base}");
 
-    let mut specs = vec![format!("+refs/pull/{n}/head:{pr_ref}"), format!("+refs/heads/{base}:{base_ref}")];
+    // The forge's read-only ref of the PR head: GitHub `refs/pull/<n>/head`, GitLab
+    // `refs/merge-requests/<iid>/head` (ADR 2026-12-05 colony-forge-provider-layer point 10).
+    let head_ref = if crate::forge::is_gitlab(pr) { format!("refs/merge-requests/{n}/head") } else { format!("refs/pull/{n}/head") };
+    let mut specs = vec![format!("+{head_ref}:{pr_ref}"), format!("+refs/heads/{base}:{base_ref}")];
     if !fork {
         specs.push(format!("+refs/heads/{head}:refs/remotes/origin/{head}"));
     }
@@ -149,7 +152,7 @@ pub fn pr_worktree(root: &Path, pr: &Value) -> Result<PrWorktree, String> {
 #[tauri::command(async)]
 pub fn forge_pr_worktree(state: State<'_, AppState>, number: u64) -> Result<PrWorktree, String> {
     let root = workspace::workspace_root(&state)?;
-    let pr = Forge::detect()?.json(&root, &Op::PrView(number))?;
+    let pr = Forge::detect(&root)?.json(&root, &Op::PrView(number))?;
     pr_worktree(&root, &pr)
 }
 
@@ -247,5 +250,24 @@ mod tests {
         assert!(e.contains("no committer identity") && e.contains("git config --global user.name") && e.contains("user.email"), "{e}");
         assert!(!d.join("repo-pr-5").exists(), "nothing created");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_gitlab_mr_fetches_its_merge_request_ref() {
+        let (d, work) = setup();
+        // GitLab keeps the MR head at refs/merge-requests/<iid>/head; there is no refs/pull.
+        let origin = d.join("origin.git");
+        gitops::git(&origin, &["update-ref", "refs/merge-requests/5/head", "refs/pull/5/head"]).unwrap();
+        gitops::git(&origin, &["update-ref", "-d", "refs/pull/5/head"]).unwrap();
+        let mut v = view(false);
+        v["forge"] = json!("gitlab");
+        let w = pr_worktree(&work, &v).unwrap();
+        assert_eq!((w.branch.as_deref(), w.conflicted.clone()), (Some("feat/x"), vec!["a.txt".to_string()]));
+        // The GitHub ref is gone: a view without the marker cannot fetch it.
+        let (d2, work2) = setup();
+        gitops::git(&d2.join("origin.git"), &["update-ref", "-d", "refs/pull/5/head"]).unwrap();
+        assert!(pr_worktree(&work2, &view(false)).is_err());
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&d2);
     }
 }

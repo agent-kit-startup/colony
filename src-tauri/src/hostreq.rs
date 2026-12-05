@@ -11,6 +11,7 @@
 //! "$COLONY_HOST_CLI" request open-pr promote | staging-sync
 //! "$COLONY_HOST_CLI" request update-branch 12
 //! "$COLONY_HOST_CLI" request close-pr 12
+//! "$COLONY_HOST_CLI" request rebase-branch 12     (GitLab only)
 //! ```
 //!
 //! The CLI writes `<id>.request.json` into the spool named by `COLONY_HOST_SPOOL` (a
@@ -45,12 +46,12 @@ use serde_json::{json, Value};
 use tauri::ipc::Channel;
 use tauri::State;
 
-use crate::forge::{Forge, MergeMethod, Op};
+use crate::forge::{is_gitlab, Forge, MergeMethod, Op, Provider};
 use crate::{branchrule, gitops, workspace, AppState};
 
 pub const SPOOL_ENV: &str = "COLONY_HOST_SPOOL";
 pub const CLI_ENV: &str = "COLONY_HOST_CLI";
-pub const KINDS: &[&str] = &["merge-pr", "rerun-checks", "push-branch", "open-pr", "stage-resolved", "update-branch", "close-pr"];
+pub const KINDS: &[&str] = &["merge-pr", "rerun-checks", "push-branch", "open-pr", "stage-resolved", "update-branch", "close-pr", "rebase-branch"];
 /// Kinds only Colony's own UI files (`add_local`): a spool request for one is refused, so an
 /// agent can never ask to stage (git-cicd ADR amend 2026-11-07 point 6: the agent proposes,
 /// the operator applies and stages).
@@ -87,8 +88,14 @@ kinds (closed allowlist):
                                                      PR into staging); branches, title and body are
                                                      fixed by Colony
   update-branch <number>                             bring the base into the PR head on the forge
-                                                     (gh pr update-branch, a merge, never a rebase)
+                                                     (gh pr update-branch, a merge, never a rebase;
+                                                     GitHub only)
   close-pr <number>                                  close a pull request (its branch is kept)
+  rebase-branch <number>                             GitLab only: rebase the merge request's source
+                                                     branch onto its target on the forge (glab mr
+                                                     rebase); always a typed yes, refused for a fork
+                                                     and for staging, main and other long-lived
+                                                     branches; pending merge cards for it expire
 
 A card about a PR is checked again at Approve: if the PR merged, closed, moved its head or
 base, or (merge-pr) has conflicts, nothing runs and the card expires (exit 2, \"expired: ...\").
@@ -160,6 +167,12 @@ pub enum Action {
     ClosePr {
         number: u64,
     },
+    /// GitLab only (ADR 2026-12-05 colony-forge-provider-layer point 6): `glab mr rebase`, the
+    /// forge rebases the MR's source branch onto its target. It rewrites the head, so every
+    /// pending merge card for that MR fails its re-check.
+    RebaseBranch {
+        number: u64,
+    },
 }
 
 impl Action {
@@ -167,7 +180,7 @@ impl Action {
         match self {
             Action::MergePr { number, .. } if *number == 0 => Err("merge-pr needs a PR number".into()),
             Action::MergePr { method: Some(MergeMethod::Rebase), .. } => Err("merge-pr: rebase is not a method Colony uses (a merge commit for staging -> main and the staging sync, squash for the rest)".into()),
-            Action::UpdateBranch { number } | Action::ClosePr { number } if *number == 0 => Err(format!("{} needs a PR number", self.kind())),
+            Action::UpdateBranch { number } | Action::ClosePr { number } | Action::RebaseBranch { number } if *number == 0 => Err(format!("{} needs a PR number", self.kind())),
             Action::RerunChecks { run, pr } => match (run, pr) {
                 (Some(r), None) if *r > 0 => Ok(()),
                 (None, Some(p)) if *p > 0 => Ok(()),
@@ -188,13 +201,14 @@ impl Action {
             Action::StageResolved { .. } => "stage-resolved",
             Action::UpdateBranch { .. } => "update-branch",
             Action::ClosePr { .. } => "close-pr",
+            Action::RebaseBranch { .. } => "rebase-branch",
         }
     }
 
     /// The pull request a card is about (the kinds re-checked against the forge at Approve).
     pub fn pr_number(&self) -> Option<u64> {
         match self {
-            Action::MergePr { number, .. } | Action::UpdateBranch { number } | Action::ClosePr { number } => Some(*number),
+            Action::MergePr { number, .. } | Action::UpdateBranch { number } | Action::ClosePr { number } | Action::RebaseBranch { number } => Some(*number),
             _ => None,
         }
     }
@@ -205,6 +219,7 @@ impl Action {
             Action::MergePr { number, method: None } => format!("merge PR #{number} (method by the host rule)"),
             Action::UpdateBranch { number } => format!("update the branch of PR #{number} with its base"),
             Action::ClosePr { number } => format!("close PR #{number} (branch kept)"),
+            Action::RebaseBranch { number } => format!("rebase the source branch of merge request !{number} onto its target"),
             Action::RerunChecks { run: Some(r), .. } => format!("rerun the failed jobs of run {r}"),
             Action::RerunChecks { pr, .. } => format!("rerun the failed checks of PR #{}", pr.unwrap_or(0)),
             Action::PushBranch { branch } => format!("push {}", branch.as_deref().unwrap_or("the current branch")),
@@ -469,15 +484,15 @@ pub fn parse_cli(args: &[String]) -> Result<CliRequest, String> {
             let [shape] = rest else { return Err("open-pr takes exactly one shape: promote or staging-sync".into()) };
             Action::OpenPr { shape: PrShape::parse(shape).ok_or_else(|| format!("open-pr shape must be promote or staging-sync, got {shape:?}"))? }
         }
-        "update-branch" | "close-pr" => {
+        "update-branch" | "close-pr" | "rebase-branch" => {
             no(&method, "--method")?;
             no(&pr, "--pr")?;
             let [n] = rest else { return Err(format!("{kind} takes exactly one PR number")) };
             let number = parse_number(n, "The PR number")?;
-            if kind == "update-branch" {
-                Action::UpdateBranch { number }
-            } else {
-                Action::ClosePr { number }
+            match kind {
+                "update-branch" => Action::UpdateBranch { number },
+                "close-pr" => Action::ClosePr { number },
+                _ => Action::RebaseBranch { number },
             }
         }
         other => return Err(format!("Kind {other:?} is not allowed (allowed: {})", KINDS.join(", "))),
@@ -1162,8 +1177,70 @@ pub fn merge_method(number: u64, requested: Option<MergeMethod>, pr: &Value) -> 
             };
             Err(format!("Refused: PR #{number} ({base} <- {head}) merges with {} by the host rule, not {} ({why}). Deny it and file it again without --method", rule.as_str(), m.as_str()))
         }
-        _ => Ok(rule),
+        _ => {
+            // GitLab merges by the project's method: a promote or staging sync that would not
+            // land as a merge commit, or would delete its source branch, is refused (ADR
+            // 2026-12-05 point 8). On this path, so execute checks it right before the merge.
+            if rule == MergeMethod::Merge && is_gitlab(pr) {
+                gitlab_merge_commit_gate(number, pr)?;
+            }
+            Ok(rule)
+        }
     }
+}
+
+/// A GitLab promote or staging sync on one normalized view (pure, unit-tested): the project
+/// must merge with a merge commit (`merge` or semi-linear `rebase_merge`, never `ff`), must not
+/// force squash, and the MR must neither squash nor delete its source branch. The project read
+/// rides on the view (`forge/gitlab.rs`); a read that failed refuses (fail closed).
+pub fn gitlab_merge_commit_gate(number: u64, pr: &Value) -> Result<(), String> {
+    let head = pr.get("headRefName").and_then(Value::as_str).unwrap_or("?");
+    let base = pr.get("baseRefName").and_then(Value::as_str).unwrap_or("?");
+    let what = format!("MR !{number} ({base} <- {head}) needs a merge commit");
+    let g = pr.get("gitlab").cloned().unwrap_or(Value::Null);
+    let project = g.get("project").cloned().unwrap_or(Value::Null);
+    if let Some(e) = project.get("error").and_then(Value::as_str) {
+        return Err(format!("Refused: {what}, and Colony could not read the project's merge settings: {e}"));
+    }
+    match project.get("mergeMethod").and_then(Value::as_str) {
+        Some("merge" | "rebase_merge") => {}
+        Some("ff") => return Err(format!("Refused: {what}, but the project merges fast-forward only. Change Settings -> Merge requests -> Merge method to Merge commit (or Merge commit with semi-linear history) on the forge, then file it again")),
+        Some(other) => return Err(format!("Refused: {what}, and the project's merge method {other:?} is not one Colony knows")),
+        None => return Err(format!("Refused: {what}, and Colony could not read the project's merge method")),
+    }
+    if project.get("squashOption").and_then(Value::as_str) == Some("always") {
+        return Err(format!("Refused: {what}, but the project requires squashing. Change Settings -> Merge requests -> Squash commits when merging away from Require on the forge, then file it again"));
+    }
+    if g.get("squash").and_then(Value::as_bool) == Some(true) {
+        return Err(format!("Refused: {what}, but the MR has Squash commits ticked. Untick it on the MR, then file it again"));
+    }
+    if g.get("forceRemoveSourceBranch").and_then(Value::as_bool) == Some(true) {
+        return Err(format!("Refused: {what} and keeps {head}, but the MR deletes its source branch on merge. Untick Delete source branch on the MR (the project setting Enable 'Delete source branch' option by default ticks it on new MRs), then file it again"));
+    }
+    Ok(())
+}
+
+/// Branches a rebase must never rewrite: production names, `staging` and the usual
+/// long-lived lines.
+pub fn long_lived_branch(b: &str) -> bool {
+    let b = b.trim();
+    branchrule::request_production_reason(b).is_some() || matches!(b, "staging" | "develop" | "development" | "dev" | "trunk" | "next") || b.starts_with("release/")
+}
+
+/// The rebase-branch rule on one normalized view (pure): GitLab only, never a fork, never a
+/// long-lived source branch; always a typed yes.
+pub fn rebase_gate(number: u64, pr: &Value) -> Result<String, String> {
+    if !is_gitlab(pr) {
+        return Err(format!("Refused: rebase-branch is GitLab-only (PR #{number}: on GitHub, update-branch merges the base into the head instead)"));
+    }
+    let head = pr.get("headRefName").and_then(Value::as_str).unwrap_or_default();
+    if pr.get("isCrossRepository").and_then(Value::as_bool) != Some(false) {
+        return Err(format!("Refused: MR !{number} comes from another project (fork); Colony never rewrites another project's branch"));
+    }
+    if head.is_empty() || long_lived_branch(head) {
+        return Err(format!("Refused: MR !{number}'s source branch is {head:?}, a long-lived branch; rebasing it rewrites shared history"));
+    }
+    Ok(format!("rebase-branch rewrites the history of {head} (MR !{number}) on the forge; every pending merge card for it expires"))
 }
 
 /// Why Approve does not run a PR card now.
@@ -1229,6 +1306,7 @@ pub fn pr_gate(action: &Action, pr: &Value) -> Result<Option<String>, String> {
         // The forge writes a merge commit onto the PR head: never onto one of this
         // repository's production branches (a fork's own `main` is the fork's; a missing
         // field counts as this repository: fail closed).
+        Action::UpdateBranch { number } if is_gitlab(pr) => Err(format!("Refused: update-branch is GitHub-only (MR !{number}): GitLab has no merge-based update. File rebase-branch {number} instead (its own card, typed yes)")),
         Action::UpdateBranch { number } => {
             let head = pr.get("headRefName").and_then(Value::as_str).unwrap_or_default();
             match branchrule::request_production_reason(head) {
@@ -1236,6 +1314,7 @@ pub fn pr_gate(action: &Action, pr: &Value) -> Result<Option<String>, String> {
                 _ => Ok(None),
             }
         }
+        Action::RebaseBranch { number } => rebase_gate(*number, pr).map(Some),
         _ => Ok(None),
     }
 }
@@ -1249,7 +1328,11 @@ pub fn merge_gate(number: u64, pr: &Value) -> Result<Option<String>, String> {
     let Some(why) = branchrule::request_production_reason(base) else { return Ok(None) };
     // A missing field counts as a fork: fail closed.
     if pr.get("isCrossRepository").and_then(Value::as_bool) != Some(false) {
-        let owner = pr.pointer("/headRepositoryOwner/login").and_then(Value::as_str).unwrap_or("?");
+        // GitLab has no owner login on the MR: the source project id names the fork.
+        let owner = match pr.pointer("/headRepositoryOwner/login").and_then(Value::as_str) {
+            Some(o) => o.to_string(),
+            None => pr.pointer("/gitlab/sourceProjectId").and_then(Value::as_u64).map(|id| format!("project {id}")).unwrap_or_else(|| "?".into()),
+        };
         let head = pr.get("headRefName").and_then(Value::as_str).unwrap_or("?");
         return Err(format!("Refused: PR #{number} comes from another repository ({owner}:{head}) and targets {base}. A fork PR never merges into a production base from Colony"));
     }
@@ -1259,8 +1342,8 @@ pub fn merge_gate(number: u64, pr: &Value) -> Result<Option<String>, String> {
 /// `Ok(Some(why))`: the action needs a typed yes. `Err`: never allowed on request.
 fn production_gate(action: &Action, cwd: &Path) -> Result<Option<String>, String> {
     match action {
-        Action::MergePr { number, .. } | Action::UpdateBranch { number } | Action::ClosePr { number } => {
-            let pr = Forge::detect()?.json(cwd, &Op::PrView(*number))?;
+        Action::MergePr { number, .. } | Action::UpdateBranch { number } | Action::ClosePr { number } | Action::RebaseBranch { number } => {
+            let pr = Forge::detect(cwd)?.json(cwd, &Op::PrView(*number))?;
             pr_gate(action, &pr)
         }
         Action::PushBranch { branch } => {
@@ -1318,31 +1401,41 @@ pub fn stage_check(cwd: &Path, path: &str) -> Result<String, String> {
 fn execute(action: &Action, cwd: &Path, pin: Option<&Pin>) -> Result<String, String> {
     match action {
         Action::MergePr { number, method } => {
-            let forge = Forge::detect()?;
+            let forge = Forge::detect(cwd)?;
             let pr = forge.json(cwd, &Op::PrView(*number))?;
             // Approve checked this a moment ago; the forge may have moved in between.
             pr_recheck(action, &pr, pin).map_err(Recheck::text)?;
             let Some(Pin::Pr { head, .. }) = pin else { return Err(format!("PR #{number}: no pinned head")) };
             let m = merge_method(*number, *method, &pr)?;
-            // --match-head-commit: the forge refuses if the head moves after this read too.
+            // --match-head-commit (gh) / --sha (glab): the forge refuses if the head moves after
+            // this read too.
             forge.run(cwd, &Op::Merge(*number, m, Some(head.clone())))
         }
-        Action::UpdateBranch { number } | Action::ClosePr { number } => {
-            let forge = Forge::detect()?;
+        Action::UpdateBranch { number } | Action::ClosePr { number } | Action::RebaseBranch { number } => {
+            let forge = Forge::detect(cwd)?;
             let pr = forge.json(cwd, &Op::PrView(*number))?;
             pr_recheck(action, &pr, pin).map_err(Recheck::text)?;
             pr_gate(action, &pr)?;
-            let op = if matches!(action, Action::UpdateBranch { .. }) { Op::PrUpdateBranch(*number) } else { Op::PrClose(*number) };
+            let op = match action {
+                Action::UpdateBranch { .. } => Op::PrUpdateBranch(*number),
+                Action::RebaseBranch { .. } => Op::PrRebase(*number),
+                _ => Op::PrClose(*number),
+            };
             forge.run(cwd, &op)
         }
-        Action::RerunChecks { run: Some(id), .. } => Forge::detect()?.run(cwd, &Op::RerunFailed(*id)),
+        Action::RerunChecks { run: Some(id), .. } => Forge::detect(cwd)?.run(cwd, &Op::RerunFailed(*id)),
         Action::RerunChecks { pr, .. } => {
             let n = pr.ok_or("rerun-checks without a target")?;
-            let forge = Forge::detect()?;
+            let forge = Forge::detect(cwd)?;
             let view = forge.json(cwd, &Op::PrView(n))?;
             let head = view.get("headRefName").and_then(Value::as_str).unwrap_or_default().to_string();
             let sha = view.get("headRefOid").and_then(Value::as_str).unwrap_or_default().to_string();
-            let runs = forge.json(cwd, &Op::Runs { branch: Some(head.clone()) })?;
+            // GitLab MR pipelines run on refs/merge-requests/<iid>/head: select by head commit.
+            let runs_op = match forge.provider {
+                Provider::GitLab => Op::RunsAt { sha: sha.clone() },
+                Provider::GitHub => Op::Runs { branch: Some(head.clone()) },
+            };
+            let runs = forge.json(cwd, &runs_op)?;
             let failed: Vec<u64> = runs
                 .as_array()
                 .into_iter()
@@ -1379,7 +1472,7 @@ fn execute(action: &Action, cwd: &Path, pin: Option<&Pin>) -> Result<String, Str
                     return Err("Refused: the branches moved since the card opened (origin/main or origin/staging changed). Deny it and open it again".into());
                 }
             }
-            let forge = Forge::detect()?;
+            let forge = Forge::detect(cwd)?;
             let mut log = String::new();
             if let Some(sha) = &plan.push_sha {
                 // Never forced: a plain refspec push of the default branch's own tip to a new
@@ -1428,9 +1521,9 @@ fn merge_pin(pr: &Value) -> Option<(String, String)> {
     Some((head.to_string(), base.to_string()))
 }
 
-/// `gh pr view` of PR `n` through the detected forge.
+/// `gh pr view` of PR `n` through the detected forge (GitLab: normalized into that shape).
 fn forge_pr_view(cwd: &Path, n: u64) -> Result<Value, String> {
-    Forge::detect()?.json(cwd, &Op::PrView(n))
+    Forge::detect(cwd)?.json(cwd, &Op::PrView(n))
 }
 
 /// The pin a PR card takes when it is filed: its PR's head commit and base as the forge
@@ -1439,7 +1532,7 @@ fn forge_pr_view(cwd: &Path, n: u64) -> Result<Value, String> {
 /// first context load pins, and Approve waits until one has.
 fn filing_pin(action: &Action, cwd: &Path, read_pr: &dyn Fn(&Path, u64) -> Result<Value, String>) -> Option<Pin> {
     match action {
-        Action::MergePr { number, .. } | Action::UpdateBranch { number } | Action::ClosePr { number } => {
+        Action::MergePr { number, .. } | Action::UpdateBranch { number } | Action::ClosePr { number } | Action::RebaseBranch { number } => {
             read_pr(cwd, *number).ok().as_ref().and_then(merge_pin).map(|(head, base)| Pin::Pr { head, base })
         }
         _ => None,
@@ -1456,7 +1549,7 @@ fn context(action: &Action, cwd: &Path, pinned: Option<&Pin>) -> (Value, Option<
         Err(e) => (None, Some(e.clone())),
     };
     let mut out = json!({ "production": production, "refused": refused });
-    let forge = Forge::detect();
+    let forge = Forge::detect(cwd);
     let pr_info = |n: u64| -> Value {
         match &forge {
             Ok(f) => json!({ "pr": f.json(cwd, &Op::PrView(n)).unwrap_or_else(|e| json!({ "error": e })), "checks": f.checks_text(cwd, n) }),
@@ -1465,7 +1558,7 @@ fn context(action: &Action, cwd: &Path, pinned: Option<&Pin>) -> (Value, Option<
     };
     let mut pin = None;
     let extra = match action {
-        Action::MergePr { number, .. } | Action::UpdateBranch { number } | Action::ClosePr { number } => {
+        Action::MergePr { number, .. } | Action::UpdateBranch { number } | Action::ClosePr { number } | Action::RebaseBranch { number } => {
             let mut info = pr_info(*number);
             pin = info.get("pr").and_then(merge_pin).map(|(head, base)| Pin::Pr { head, base });
             if let Some(pr) = info.get("pr").filter(|p| p.get("error").is_none()).cloned() {
@@ -1538,7 +1631,7 @@ pub fn host_request_diff(hr: State<'_, Shared>, id: String) -> Result<String, St
     let p = hr.get(&id)?;
     let cwd = PathBuf::from(&p.req.cwd);
     match &p.action {
-        Action::MergePr { number, .. } | Action::UpdateBranch { number } | Action::ClosePr { number } | Action::RerunChecks { pr: Some(number), .. } => Forge::detect()?.run(&cwd, &Op::PrDiff(*number)),
+        Action::MergePr { number, .. } | Action::UpdateBranch { number } | Action::ClosePr { number } | Action::RebaseBranch { number } | Action::RerunChecks { pr: Some(number), .. } => Forge::detect(&cwd)?.run(&cwd, &Op::PrDiff(*number)),
         Action::PushBranch { branch: Some(b) } => {
             let upstream = gitops::git(&cwd, &["rev-parse", "--abbrev-ref", &format!("{b}@{{u}}")]).map(|s| s.trim().to_string()).unwrap_or_else(|_| format!("origin/{b}"));
             gitops::git(&cwd, &["diff", "--no-ext-diff", "--no-textconv", "--stat", "--patch", &format!("{upstream}...{b}"), "--"])
@@ -1561,7 +1654,10 @@ pub fn host_request_diff(hr: State<'_, Shared>, id: String) -> Result<String, St
 pub fn host_request_open(hr: State<'_, Shared>, id: String) -> Result<(), String> {
     let p = hr.get(&id)?;
     match &p.action {
-        Action::MergePr { number, .. } | Action::UpdateBranch { number } | Action::ClosePr { number } | Action::RerunChecks { pr: Some(number), .. } => Forge::detect()?.run(Path::new(&p.req.cwd), &Op::PrWeb(*number)).map(|_| ()),
+        Action::MergePr { number, .. } | Action::UpdateBranch { number } | Action::ClosePr { number } | Action::RebaseBranch { number } | Action::RerunChecks { pr: Some(number), .. } => {
+            let cwd = Path::new(&p.req.cwd);
+            Forge::detect(cwd)?.run(cwd, &Op::PrWeb(*number)).map(|_| ())
+        }
         _ => Err("This request has no pull request to open".into()),
     }
 }
@@ -2216,5 +2312,113 @@ mod tests {
         let bad = |_: &Path, _: u64| Ok(view("OPEN", "feat/x", "staging", "not-a-sha", "MERGEABLE"));
         let lid2 = hr.add_local_with(Action::from_parts("update-branch", &json!({ "number": 6 })).unwrap(), &cwd, &bad).unwrap();
         assert_eq!(hr.get(&lid2).unwrap().pin, None);
+    }
+
+    // ---- GitLab (ADR 2026-12-05 colony-forge-provider-layer points 6-8) ----
+
+    /// A normalized GitLab view (forge/gitlab.rs shape) of MR 5.
+    fn gl_view(head: &str, base: &str, oid: &str, project: Value) -> Value {
+        let mut v = view("OPEN", head, base, oid, "MERGEABLE");
+        v["forge"] = json!("gitlab");
+        v.as_object_mut().unwrap().remove("headRepositoryOwner");
+        v["gitlab"] = json!({ "sourceProjectId": 7, "targetProjectId": 7, "forceRemoveSourceBranch": false, "squash": false, "project": project });
+        v
+    }
+
+    fn merge_settings() -> Value {
+        json!({ "mergeMethod": "merge", "squashOption": "default_off" })
+    }
+
+    #[test]
+    fn rebase_branch_parses_like_the_other_pr_kinds() {
+        assert_eq!(parse(&["rebase-branch", "12"]).unwrap().action, Action::RebaseBranch { number: 12 });
+        assert_eq!(parse(&["rebase-branch", "#12", "--reason", "behind"]).unwrap().action, Action::RebaseBranch { number: 12 });
+        for bad in [&["rebase-branch"][..], &["rebase-branch", "0"], &["rebase-branch", "1", "2"], &["rebase-branch", "1", "--method", "merge"], &["rebase-branch", "1", "--skip-ci"]] {
+            assert!(parse(bad).is_err(), "{bad:?}");
+        }
+        assert!(KINDS.contains(&"rebase-branch"));
+        assert_eq!(Action::from_parts("rebase-branch", &json!({ "number": 3 })).unwrap(), Action::RebaseBranch { number: 3 });
+        assert!(Action::from_parts("rebase-branch", &json!({ "number": 3, "skipCi": true })).is_err());
+        assert_eq!(Action::RebaseBranch { number: 3 }.pr_number(), Some(3), "re-checked and pinned like every PR card");
+    }
+
+    #[test]
+    fn rebase_branch_is_gitlab_only_never_a_fork_or_a_long_lived_branch() {
+        let a = Action::RebaseBranch { number: 5 };
+        // Always a typed yes when allowed.
+        let ok = pr_gate(&a, &gl_view("feat/x", "staging", OID, Value::Null)).unwrap();
+        assert!(ok.unwrap().contains("rewrites the history of feat/x"));
+        // A GitHub view (no provider marker): refused.
+        assert!(pr_gate(&a, &view("OPEN", "feat/x", "staging", OID, "MERGEABLE")).unwrap_err().contains("GitLab-only"));
+        // A fork MR, or missing project facts: refused (fail closed).
+        let mut fork = gl_view("feat/x", "staging", OID, Value::Null);
+        fork["isCrossRepository"] = json!(true);
+        assert!(pr_gate(&a, &fork).unwrap_err().contains("fork"));
+        fork.as_object_mut().unwrap().remove("isCrossRepository");
+        assert!(pr_gate(&a, &fork).unwrap_err().contains("fork"));
+        for head in ["staging", "main", "master", "production", "prod", "release", "develop", "trunk", "release/1.2"] {
+            assert!(pr_gate(&a, &gl_view(head, "feat/base", OID, Value::Null)).unwrap_err().contains("long-lived"), "{head}");
+        }
+    }
+
+    #[test]
+    fn update_branch_is_refused_on_gitlab_and_unchanged_on_github() {
+        let a = Action::UpdateBranch { number: 5 };
+        assert!(pr_gate(&a, &gl_view("feat/x", "staging", OID, Value::Null)).unwrap_err().contains("rebase-branch"));
+        assert_eq!(pr_gate(&a, &view("OPEN", "feat/x", "staging", OID, "MERGEABLE")), Ok(None));
+    }
+
+    #[test]
+    fn gitlab_promote_refuses_settings_that_break_the_merge_commit() {
+        let ok = gl_view("staging", "main", OID, merge_settings());
+        assert_eq!(merge_method(5, None, &ok), Ok(MergeMethod::Merge));
+        let semi = gl_view("staging", "main", OID, json!({ "mergeMethod": "rebase_merge", "squashOption": "default_on" }));
+        assert_eq!(merge_method(5, None, &semi), Ok(MergeMethod::Merge), "semi-linear still writes a merge commit");
+        let refused = |v: &Value, word: &str| {
+            let e = merge_method(5, None, v).unwrap_err();
+            assert!(e.starts_with("Refused") && e.contains(word), "{e}");
+            // The same refusal on the card (pr_gate) and right before the merge (merge_method).
+            assert!(pr_gate(&Action::MergePr { number: 5, method: None }, v).is_err());
+        };
+        refused(&gl_view("staging", "main", OID, json!({ "mergeMethod": "ff", "squashOption": "default_off" })), "fast-forward only");
+        refused(&gl_view("staging", "main", OID, json!({ "mergeMethod": "merge", "squashOption": "always" })), "requires squashing");
+        refused(&gl_view("staging", "main", OID, json!({ "error": "403 Forbidden" })), "could not read");
+        refused(&gl_view("staging", "main", OID, Value::Null), "merge method");
+        refused(&gl_view("staging", "main", OID, json!({ "mergeMethod": "something_new" })), "not one Colony knows");
+        let mut del = gl_view("staging", "main", OID, merge_settings());
+        del["gitlab"]["forceRemoveSourceBranch"] = json!(true);
+        refused(&del, "deletes its source branch");
+        let mut sq = gl_view("staging", "main", OID, merge_settings());
+        sq["gitlab"]["squash"] = json!(true);
+        refused(&sq, "Squash commits ticked");
+        // The staging sync is held to the same rule.
+        refused(&gl_view("chore/sync-staging-main-abc1234", "staging", OID, json!({ "mergeMethod": "ff" })), "fast-forward only");
+        // A squash MR is not checked (the project's squash setting is the forge's to apply).
+        assert_eq!(merge_method(5, None, &gl_view("feat/x", "staging", OID, Value::Null)), Ok(MergeMethod::Squash));
+    }
+
+    #[test]
+    fn gitlab_fork_into_production_names_the_source_project() {
+        let mut v = gl_view("staging", "main", OID, merge_settings());
+        v["isCrossRepository"] = json!(true);
+        v["gitlab"]["sourceProjectId"] = json!(8);
+        assert!(merge_gate(5, &v).unwrap_err().contains("(project 8:staging)"));
+    }
+
+    #[test]
+    fn rebase_needs_the_typed_yes_and_expires_pending_merge_cards() {
+        let v = gl_view("feat/x", "staging", OID, Value::Null);
+        let (d, _, ran, _) = approve_with(&["rebase-branch", "5"], Some(pin("staging")), v.clone(), None);
+        assert!(d.unwrap_err().contains("type yes"));
+        assert!(ran.is_empty());
+        let (d, code, ran, _) = approve_with(&["rebase-branch", "5"], Some(pin("staging")), v.clone(), Some("yes"));
+        assert_eq!(d.unwrap().outcome, Outcome::Succeeded);
+        assert_eq!((code, ran), (Some(EXIT_OK), vec!["rebase the source branch of merge request !5 onto its target".to_string()]));
+        // After the rebase the MR head is a new commit: a merge card pinned before expires.
+        let (d, _, ran, _) = approve_with(&["merge-pr", "5"], Some(pin("staging")), gl_view("feat/x", "staging", OID2, Value::Null), None);
+        let d = d.unwrap();
+        assert_eq!(d.outcome, Outcome::Expired);
+        assert!(d.output.contains("head moved"));
+        assert!(ran.is_empty());
     }
 }
