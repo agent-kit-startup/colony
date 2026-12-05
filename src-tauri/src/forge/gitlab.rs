@@ -81,7 +81,11 @@ pub(super) fn argv(op: &Op) -> Vec<String> {
         Op::Project(id) if *id > 0 => v(&["api", &format!("projects/{id}")]),
         Op::Project(_) => Vec::new(),
         // Never --fill, --web, --draft or --auto-merge; --push=false: Colony pushed already.
-        Op::PrCreate { base, head, title, body } => v(&["mr", "create", "--source-branch", head, "--target-branch", base, "--title", title, "--description", body, "--yes", "--push=false"]),
+        // --remove-source-branch=false (ADR 2026-12-05 point 8 amend): the MR never inherits a
+        // project default that would delete staging on the promote merge. glab 1.133 sends it
+        // as remove_source_branch=false when the flag is given (cmd.Flags().Changed, a non-nil
+        // *bool in client-go's CreateMergeRequestOptions), not only when true.
+        Op::PrCreate { base, head, title, body } => v(&["mr", "create", "--source-branch", head, "--target-branch", base, "--title", title, "--description", body, "--yes", "--push=false", "--remove-source-branch=false"]),
         // GitHub-only: GitLab has no merge-based update (the rebase is its own kind).
         Op::PrUpdateBranch(_) => Vec::new(),
         Op::PrRebase(n) => v(&["mr", "rebase", &n.to_string()]),

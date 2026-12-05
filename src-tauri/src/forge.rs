@@ -615,8 +615,9 @@ mod tests {
         assert!(!g(Op::PrRebase(7)).iter().any(|x| x == "--skip-ci"));
         assert_eq!(g(Op::PrClose(7)), ["mr", "close", "7"]);
         let c = g(Op::PrCreate { base: "main".into(), head: "staging".into(), title: "T; rm -rf /".into(), body: "$(x)".into() });
-        assert_eq!(c, ["mr", "create", "--source-branch", "staging", "--target-branch", "main", "--title", "T; rm -rf /", "--description", "$(x)", "--yes", "--push=false"]);
-        for bad in ["--fill", "-f", "--web", "-w", "--draft", "--auto-merge", "--remove-source-branch"] {
+        assert_eq!(c, ["mr", "create", "--source-branch", "staging", "--target-branch", "main", "--title", "T; rm -rf /", "--description", "$(x)", "--yes", "--push=false", "--remove-source-branch=false"]);
+        assert!(c.iter().any(|x| x == "--remove-source-branch=false"), "a Colony MR never inherits delete-source-branch");
+        for bad in ["--fill", "-f", "--web", "-w", "--draft", "--auto-merge", "--remove-source-branch", "--remove-source-branch=true", "-d"] {
             assert!(!c.iter().any(|x| x == bad), "{bad}");
         }
     }

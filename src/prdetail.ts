@@ -62,7 +62,7 @@ export class PrDetailView {
     this.el = h("div", { class: "cv cv-pr" }, h("div", { class: "cv-body prd" }, this.head, this.tabsEl, this.body, this.box));
     this.el.dataset.pr = String(n);
     host.attachBox(n, this.cardsEl);
-    this.head.replaceChildren(h("span", { class: "dim" }, `Loading PR #${n} (gh pr view)…`));
+    this.head.replaceChildren(h("span", { class: "dim" }, `Loading PR #${n}…`));
   }
 
   dispose() {
