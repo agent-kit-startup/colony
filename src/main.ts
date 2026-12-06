@@ -2847,7 +2847,7 @@ const requests = new RequestsSection(status, (r, d) => {
   }
   for (const v of prViews.values()) v.decided(r, d);
 });
-const prList = new PullRequestsSection({ status, onCard: (id) => requests.reveal(id), onResolve: (n) => void resolvePr(n), onOpen: (n) => openPr(n) });
+const prList = new PullRequestsSection({ status, onCard: (id) => requests.reveal(id), onResolve: (n) => void resolvePr(n), onOpen: (n) => openPr(n), onStatus: (st) => gitView.ship.setForge(st.provider) });
 gitView.addSections(requests, prList);
 
 // PR detail: one centre tab per PR (src/prdetail.ts; operator answer forge-ux-pr-detail-placement).

@@ -124,12 +124,26 @@ export class ShipLaneTile {
   private body = h("div", { class: "ship-body" });
   /** The operator's click: null follows the rows (open while one is pending or red). */
   private userOpen: boolean | null = null;
+  /** The workspace's forge (the Pull requests card's status read): the kit's ship lane
+   *  collector reads GitHub through gh, so a GitLab workspace sees a plain note instead. */
+  private provider = "github";
 
   constructor(private host: ShipHost) {
     this.el.append(h("div", { class: "card-header" }, h("span", { class: "card-title" }, "Ship lane")), this.body);
   }
 
+  setForge(provider: string) {
+    if (provider === this.provider) return;
+    this.provider = provider;
+    this.render();
+  }
+
   render() {
+    if (this.provider === "gitlab") {
+      this.el.dataset.gate = "gitlab";
+      this.body.replaceChildren(h("div", { class: "empty dim" }, "Ship lane: not available on GitLab yet (the kit's ship lane reads GitHub through gh). The Pull requests card and the merge cards work on GitLab."));
+      return;
+    }
     const data = snapshot.data;
     const gate = shipLaneGate(data);
     this.el.dataset.gate = gate ? "engine" : "";

@@ -6,14 +6,16 @@
 // production base sits on the card). Before a promote the box runs `agent-kit promote rules`
 // (advisory); after the promote's card merged it waits with `agent-kit promote wait`.
 // Forge text is untrusted: text nodes only, the body through the Markdown renderer that never
-// writes markup (src/docpreview.ts), lengths capped.
+// writes markup (src/docpreview.ts), lengths capped. On GitLab (a record the backend marked
+// `forge: "gitlab"`) the box offers Rebase (the rebase-branch card) instead of Update branch, and
+// the kit's promote helpers, which read GitHub through gh, say "not available on GitLab yet".
 import { errText, h } from "./api";
 import { renderDoc } from "./docpreview";
 import { forgeApi } from "./forge";
 import { diffLines } from "./gitgraph";
 import { type Decision, type HostRequest, hostApi, requestPr } from "./hostreq";
 import { isPromote, prMethod } from "./prgate";
-import { authorName, checkBadge, checkRows, isBot, mergeBlockers, type PrAction, prAction, prState, stateTone } from "./prlist";
+import { authorName, canRebase, checkBadge, checkRows, divergedCommits, forgeTip, forkLabel, isBot, isGitLab, mergeBlockers, type PrAction, prAction, prState, stateTone } from "./prlist";
 import type { MdLinkHandler } from "./transcript";
 import { ago, btn, busy, chip, empty, iconBtn } from "./ui";
 
@@ -60,7 +62,7 @@ export class PrDetailView {
     this.el = h("div", { class: "cv cv-pr" }, h("div", { class: "cv-body prd" }, this.head, this.tabsEl, this.body, this.box));
     this.el.dataset.pr = String(n);
     host.attachBox(n, this.cardsEl);
-    this.head.replaceChildren(h("span", { class: "dim" }, `Loading PR #${n} (gh pr view)…`));
+    this.head.replaceChildren(h("span", { class: "dim" }, `Loading PR #${n}…`));
   }
 
   dispose() {
@@ -72,6 +74,7 @@ export class PrDetailView {
       try {
         this.pr = await forgeApi.prDetail(this.n);
         this.diff = null;
+        this.refreshBtn.title = `Reload the PR (${forgeTip(isGitLab(this.pr) ? "gitlab" : "github", "view")})`;
         this.render();
       } catch (e) {
         this.head.replaceChildren(h("div", { class: "hint warn" }, `PR #${this.n}: ${errText(e)}`), this.refreshBtn);
@@ -94,8 +97,10 @@ export class PrDetailView {
     this.host.setLabel(`#${this.n} ${title.slice(0, 40)}`, `#${this.n} ${title}\n${s(p.baseRefName)} ← ${s(p.headRefName)}`);
     const state = s(p.state).toUpperCase();
     const st = state === "OPEN" ? prState(p) : state.toLowerCase();
-    const fork = p.isCrossRepository !== false;
-    const head = `${fork ? `${s((p.headRepositoryOwner as J | undefined)?.login) || "?"}:` : ""}${s(p.headRefName)}`;
+    const fk = forkLabel(p);
+    const fork = fk.fork;
+    const head = `${fk.prefix}${s(p.headRefName)}`;
+    const behind = divergedCommits(p);
     this.head.replaceChildren(
       h("div", { class: "row" }, h("strong", { class: "mono" }, `#${this.n}`), h("strong", { class: "grow prd-title", title }, title), this.refreshBtn),
       h(
@@ -103,10 +108,12 @@ export class PrDetailView {
         { class: "row small" },
         chip(st, state === "OPEN" ? TONE[stateTone(prState(p))] : state === "MERGED" ? "chip-done" : ""),
         h("span", { class: "mono ellipsis", title: `${s(p.baseRefName)} ← ${head}` }, `${s(p.baseRefName)} ← ${head}`),
-        ...(fork ? [chip("fork", "chip-failed")] : []),
+        ...(fork ? [chip(fk.chip, "chip-failed")] : []),
+        ...(behind ? [h("span", { class: "dim" }, `${behind} commit(s) behind ${s(p.baseRefName)}`)] : []),
         h("span", { class: "dim" }, `${authorName(p.author)} · opened ${ago(p.createdAt)}`),
         ...(isBot(p.author) ? [chip("Bot")] : []),
-        ...(p.changedFiles !== undefined ? [h("span", { class: "dim mono" }, `${s(p.changedFiles)} files +${s(p.additions)} −${s(p.deletions)}`)] : []),
+        // GitLab has no line counts: they stay out rather than read +0 −0.
+        ...(p.changedFiles !== undefined ? [h("span", { class: "dim mono" }, p.additions === undefined && p.deletions === undefined ? `${s(p.changedFiles)} files` : `${s(p.changedFiles)} files +${s(p.additions)} −${s(p.deletions)}`)] : []),
         ...(s(p.url).startsWith("https://") ? [btn("Open on the forge", () => this.host.onLink(s(p.url), "web"), { class: "link", "data-act": "web" })] : []),
       ),
     );
@@ -158,7 +165,7 @@ export class PrDetailView {
           : empty("No checks reported for the head commit."),
       );
     } else {
-      const out = h("pre", { class: "git-out prd-diff" }, "Loading the diff (gh pr diff)…");
+      const out = h("pre", { class: "git-out prd-diff" }, `Loading the diff (${forgeTip(isGitLab(p) ? "gitlab" : "github", "diff")})…`);
       this.body.replaceChildren(out);
       if (this.diff !== null) out.replaceChildren(...diffLines(this.diff || "(empty diff)"));
       else
@@ -172,7 +179,7 @@ export class PrDetailView {
     }
   }
 
-  private file(kind: "merge-pr" | "update-branch" | "close-pr", what: string) {
+  private file(kind: "merge-pr" | "update-branch" | "close-pr" | "rebase-branch", what: string) {
     void hostApi.local(kind, { number: this.n }).then(
       (id) => {
         this.host.status(`${what} #${this.n}: approve it on its card in the merge box`);
@@ -195,7 +202,8 @@ export class PrDetailView {
     const acts: HTMLElement[] = [];
     if (open) {
       if (action === "resolve") acts.push(btn("Resolve", () => this.host.onResolve(this.n), { "data-act": "resolve", title: "A worktree of this PR with the base merged in, and a terminal there with agent-kit conflicts proposals" }));
-      if (action === "update-branch") acts.push(btn("Update branch", () => this.file("update-branch", "Update branch"), { "data-act": "update-branch" }));
+      if (action === "update-branch" && !isGitLab(p)) acts.push(btn("Update branch", () => this.file("update-branch", "Update branch"), { "data-act": "update-branch" }));
+      if (canRebase(p)) acts.push(btn("Rebase…", () => this.file("rebase-branch", "Rebase"), { "data-act": "rebase-branch", title: "Files a rebase-branch card: the forge rebases the source branch onto its target (glab mr rebase). It rewrites the branch, so it needs your typed yes, and pending merge cards for this MR expire" }));
       const merge = btn(promote ? "Merge (promote)…" : "Merge…", () => this.file("merge-pr", "Merge"), { class: "primary", "data-act": "merge", title: "Files a merge card here; a production base needs your typed yes on it" });
       // Merge only when nothing blocks it; a promote also waits for its ruleset preflight.
       merge.disabled = action !== "merge" || blockers.length > 0 || (promote && this.preflight !== "done");
@@ -216,8 +224,18 @@ export class PrDetailView {
     if (promote && open && this.preflight === "idle") void this.runPreflight(base);
   }
 
+  /** The kit's promote helpers read GitHub through gh (ADR 2026-12-05 point 11). */
+  private gitlabNotYet(what: string): string {
+    return `${what}: not available on GitLab yet (the kit reads GitHub through gh). The project's merge method, squash and delete-source-branch settings are checked on the merge card.`;
+  }
+
   /** `agent-kit promote rules`: the base branch rules the kit does not model (advisory). */
   private async runPreflight(base: string) {
+    if (isGitLab(this.pr)) {
+      this.preflightEl.replaceChildren(h("div", { class: "hint" }, this.gitlabNotYet("Ruleset preflight (agent-kit promote rules)")));
+      this.preflight = "done";
+      return this.renderBox();
+    }
     this.preflight = "running";
     this.preflightEl.replaceChildren(h("span", { class: "dim" }, `Ruleset preflight: agent-kit promote rules --base ${base}…`));
     try {
@@ -244,6 +262,10 @@ export class PrDetailView {
   /** After the promote's card merged: `agent-kit promote wait` until the forge says merged. */
   private async waitPromote() {
     this.waitEl.hidden = false;
+    if (isGitLab(this.pr)) {
+      this.waitEl.replaceChildren(h("div", { class: "hint" }, `agent-kit promote wait: not available on GitLab yet. Reload !${this.n} to see it merged; next: the tag and the staging sync.`));
+      return void this.reload();
+    }
     this.waitEl.replaceChildren(h("span", { class: "dim" }, `Waiting for the forge to report #${this.n} merged (agent-kit promote wait, up to 10 min)…`));
     try {
       const r = (await forgeApi.promoteWait(this.n)) as J;

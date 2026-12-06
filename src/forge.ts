@@ -1,15 +1,28 @@
-// Forge views (src-tauri/src/forge.rs) through the operator's own `gh`: the Git tab's
+// Forge views (src-tauri/src/forge.rs) through the operator's own `gh` or `glab` (GitLab,
+// self-hosted included; the backend normalizes GitLab into the same records): the Git tab's
 // "Pull requests" card in the forge style (state and action from src/prlist.ts; Merge, Update
 // branch and Close go through the same approval cards and production rule as an agent's
 // request) and the CI/CD center tab (workflow runs, rerun failed jobs).
-// Colony reads no token: when gh is missing or logged out, the views say so.
+// Colony reads no token: when the CLI is missing or logged out, the views say so with the exact
+// login command (`gh auth login`, `glab auth login --hostname <host>`).
 import { invoke } from "@tauri-apps/api/core";
 import { api, errText, h } from "./api";
 import { hostApi } from "./hostreq";
-import { authorName, authors, bulkTargets, checkBadge, filterPrs, isBot, NO_FILTER, type PrAction, type PrFilter, type PrWorktree, prAction, prState, stateTone } from "./prlist";
+import { authorName, authors, bulkTargets, checkBadge, filterPrs, forgeCli, forgeTip, isBot, prRunRefs, NO_FILTER, type PrAction, type PrFilter, type PrWorktree, prAction, prState, stateTone } from "./prlist";
 import { ago, btn, busy, card, chip, empty, iconBtn, rerender } from "./ui";
 
-export interface ForgeStatus { provider: string; bin: string | null; authenticated: boolean; detail: string }
+export interface ForgeStatus {
+  provider: string;
+  bin: string | null;
+  authenticated: boolean;
+  detail: string;
+  /** The origin host (the GitLab instance). */
+  host?: string | null;
+  /** No remote found, or the config and the remote disagree on the provider. */
+  hint?: string | null;
+  /** The exact login command. */
+  login?: string;
+}
 type J = Record<string, unknown>;
 
 export const forgeApi = {
@@ -30,10 +43,11 @@ export const forgeApi = {
 const s = (v: unknown) => (typeof v === "string" ? v : v === undefined || v === null ? "" : String(v));
 const FAILED = new Set(["failure", "cancelled", "timed_out", "startup_failure", "action_required"]);
 
-/** The forge CLI state as a card body, or null when gh is ready. */
-function forgeProblem(st: ForgeStatus): HTMLElement | null {
-  if (!st.bin) return empty(`${st.detail} (Colony uses your own gh; it never stores a token).`);
-  if (!st.authenticated) return h("div", { class: "hint warn", title: st.detail }, "gh is not logged in: run gh auth login in a terminal, then refresh.");
+/** The forge CLI state as a card body, or null when the CLI is ready. */
+export function forgeProblem(st: ForgeStatus): HTMLElement | null {
+  const cli = forgeCli(st.provider);
+  if (!st.bin) return empty(`${st.detail} (Colony uses your own ${cli}; it never stores a token).`);
+  if (!st.authenticated) return h("div", { class: "hint warn", title: st.detail }, `${cli} is not logged in: run ${st.login || `${cli} auth login`} in a terminal, then refresh.`);
   return null;
 }
 
@@ -46,6 +60,8 @@ export interface PrListHost {
   onResolve: (n: number) => void;
   /** Open the PR's detail (a centre tab); unset: the number is plain text. */
   onOpen?: (n: number) => void;
+  /** The forge status each load read (the Ship lane follows the provider). */
+  onStatus?: (st: ForgeStatus) => void;
 }
 
 const ACTION_LABEL: Record<PrAction, string> = { resolve: "Resolve", "update-branch": "Update branch", merge: "Merge" };
@@ -72,10 +88,12 @@ export class PullRequestsSection {
   private prs: J[] = [];
   private filter: PrFilter = { ...NO_FILTER };
   private selected = new Set<number>();
+  private provider = "github";
+  private hintEl = h("div", { class: "hint small", hidden: "" });
 
   constructor(private host: PrListHost) {
     this.refreshBtn = iconBtn("refresh", "", () => this.refresh(), { title: "Refresh (gh pr list)", "aria-label": "Refresh pull requests" });
-    this.el = card(h("span", { class: "grow" }, "Pull requests"), this.filtersEl, this.bulkEl, this.body);
+    this.el = card(h("span", { class: "grow" }, "Pull requests"), this.hintEl, this.filtersEl, this.bulkEl, this.body);
     this.el.querySelector(".card-title")?.append(h("span", { class: "spacer" }), this.refreshBtn);
     this.el.classList.add("forge-prs");
   }
@@ -89,6 +107,11 @@ export class PullRequestsSection {
   private async load() {
     try {
       const st = await forgeApi.status();
+      this.provider = st.provider;
+      this.host.onStatus?.(st);
+      this.refreshBtn.title = `Refresh (${forgeTip(st.provider, "list")})`;
+      this.hintEl.hidden = !st.hint;
+      this.hintEl.textContent = st.hint ? `${st.hint}.` : "";
       const problem = forgeProblem(st);
       if (problem) {
         this.prs = [];
@@ -131,7 +154,10 @@ export class PullRequestsSection {
       this.filter.needsAction = needs.checked;
       this.render();
     });
-    this.filtersEl.replaceChildren(author, h("span", { class: "pr-who" }, who("all", "All"), who("bot", "Bot"), who("human", "Human")), h("label", { class: "check small" }, needs, " Needs action"));
+    // GitLab has no bot flag on an author: no Bot filter there (ADR 2026-12-05 point 4).
+    const whoEl = this.provider === "gitlab" ? [] : [h("span", { class: "pr-who" }, who("all", "All"), who("bot", "Bot"), who("human", "Human"))];
+    if (this.provider === "gitlab") this.filter.who = "all";
+    this.filtersEl.replaceChildren(author, ...whoEl, h("label", { class: "check small" }, needs, " Needs action"));
   }
 
   private renderBulk() {
@@ -142,6 +168,8 @@ export class PullRequestsSection {
     const close = bulkTargets(this.prs, this.selected, "close-pr");
     const ub = btn(`Update branch (${upd.length})`, () => void this.bulk("update-branch", upd, ub), { "data-act": "bulk-update-branch", title: "One update-branch card per selected PR that is behind its base, filed one after another" });
     ub.disabled = !upd.length;
+    // update-branch is GitHub-only (GitLab's rebase is its own card, one MR at a time).
+    ub.hidden = this.provider === "gitlab";
     const cl = btn(`Close (${close.length})`, () => void this.bulk("close-pr", close, cl), { "data-act": "bulk-close", title: "One close-pr card per selected PR (branches kept, so a reopen undoes it)" });
     const clear = btn("Clear", () => {
       this.selected.clear();
@@ -231,10 +259,13 @@ export class CicdView {
   private filters = h("div", { class: "filters" });
   private list = h("div", { class: "cicd-runs" });
   private note = h("div", { class: "hint" });
+  private provider = "github";
+  private refreshBtn: HTMLButtonElement;
   visible = false;
 
   constructor(private status: (msg: string) => void) {
     const refresh: HTMLButtonElement = iconBtn("refresh", "Refresh", () => void busy(refresh, "", () => this.load()), { title: "gh run list" });
+    this.refreshBtn = refresh;
     this.el.append(this.body);
     this.body.append(card(h("span", { class: "grow" }, "Workflow runs"), h("div", { class: "row" }, this.filters, h("span", { class: "spacer" }), refresh), this.note, this.list));
     this.renderFilters();
@@ -264,6 +295,8 @@ export class CicdView {
   async load() {
     try {
       const st = await forgeApi.status();
+      this.provider = st.provider;
+      this.refreshBtn.title = forgeTip(st.provider, "runs");
       const problem = forgeProblem(st);
       if (problem) {
         this.note.textContent = "";
@@ -275,8 +308,11 @@ export class CicdView {
         this.note.textContent = branch ? `Runs of ${branch}` : "Runs (no branch checked out)";
         runs = await forgeApi.runs(branch && branch !== "HEAD" ? branch : undefined);
       } else if (this.mode === "prs") {
-        const heads = new Set((await forgeApi.prs()).map((p) => s(p.headRefName)));
-        runs = (await forgeApi.runs()).filter((r) => heads.has(s(r.headBranch)));
+        const prs = await forgeApi.prs();
+        const heads = new Set(prs.map((p) => s(p.headRefName)));
+        // GitLab MR pipelines run on refs/merge-requests/<iid>/head: that ref is the MR's branch too.
+        const refs = prRunRefs(prs, this.provider);
+        runs = (await forgeApi.runs()).filter((r) => refs.has(s(r.headBranch)));
         this.note.textContent = `Runs of the ${heads.size} open pull request branches`;
       } else {
         runs = await forgeApi.runs();
@@ -311,7 +347,7 @@ export class CicdView {
             },
           );
         },
-        { "data-act": "rerun", title: "gh run rerun <id> --failed" },
+        { "data-act": "rerun", title: forgeTip(this.provider, "rerun") },
       );
       acts.push(b);
     }
