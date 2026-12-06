@@ -81,6 +81,9 @@ const PATHS = {
   // Back / Forward in the main pane's history
   back: '<path d="M10 3.5L5.5 8l4.5 4.5"/>',
   forward: '<path d="M6 3.5L10.5 8 6 12.5"/>',
+  // Up / Down: the rail's cue at an edge with items out of view
+  up: '<path d="M3.5 10L8 5.5l4.5 4.5"/>',
+  down: '<path d="M3.5 6L8 10.5 12.5 6"/>',
   // More: three dots
   more: '<circle cx="4" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="8" cy="8" r="1" fill="currentColor" stroke="none"/><circle cx="12" cy="8" r="1" fill="currentColor" stroke="none"/>',
   // Engine: a chip

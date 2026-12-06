@@ -346,7 +346,7 @@ function chatRow(c: ChatSession, host: CockpitHost): HTMLElement {
     "div",
     { class: "row click chat-row", title: `${title} (${CHAT_SOURCE[c.titleSource]})\nsession ${c.id} · ${bytes(c.sizeBytes)} · saved ${saved}\nclaude --resume ${c.id}` },
     h("span", { class: "grow ellipsis" }, c.title ? h("strong", {}, title) : h("span", { class: "dim" }, title)),
-    h("span", { class: "run-meta mono" }, h("span", {}, ago(saved)), h("span", {}, c.id.slice(0, 8))),
+    h("span", { class: "run-meta mono" }, h("span", { class: "chat-age" }, ago(saved)), h("span", { class: "chat-id" }, c.id.slice(0, 8))),
     btn("Resume", resume, { class: "link", "data-act": "resume" }),
   );
   row.dataset.chat = c.id;
@@ -809,7 +809,10 @@ export class ChatsView extends View {
 
   /** Saved chats and live runs do not need the kit's data. */
   protected render(): Node[] {
-    return [h("div", { class: "grid" }, this.chatsCard())];
+    // The one card straight in the view body (a flex column), so it takes the view's whole
+    // inline size; an auto-fill .grid here held it to one 380px+ track (kit plan
+    // colony-ux-panes-bento-rail u9, U0-04). Its rows reflow from the card's own width.
+    return [this.chatsCard()];
   }
 
   /** The launches of this window still going in the open folder, newest first. */

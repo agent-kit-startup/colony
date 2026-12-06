@@ -5,8 +5,9 @@
 // point 2). Every command lives in the menu bar (src/menu.json).
 // The top bar carries the agent actions (Run plan, Run queue, Open interactive, Start a
 // project, a Plans dropdown) next to Go to file and Open in editor; Cockpit keeps the plan's
-// own documents. The tab strip holds documents only: one tab per agent run (its transcript), terminal tabs for
-// the interactive vendor CLI and the queue runner, the editor files (a plan or HANDOFF opened
+// own documents. The tab strip holds documents, after one label naming the view a pane shows:
+// one tab per agent run (its transcript), terminal tabs for the interactive vendor CLI and the
+// queue runner, the editor files (a plan or HANDOFF opened
 // from the cockpit shows rendered first, with a Preview | Editor switch); no view embeds the kit's
 // web page. Explorer next to the rail; the terminal drawer holds the user's
 // shells and every terminal control, and its bar stays on screen while the drawer is closed.
@@ -27,7 +28,7 @@ import { type DocTodo, renderDoc } from "./docpreview";
 import { planActions } from "./plancrud";
 import { closePlanMenu } from "./planmenu";
 import { type EditorView, Editors, editorStatus } from "./editor";
-import { type Box, cycle, pathTo, type Dir, type DockMove, dockAction, paneDropZone, zoneBox, equalize, fitRatios, fitsBox, freshPaneId, heir, isLeaf, leaves, MAX_PANES, MIN_PANE_H, MIN_PANE_W, minSpan, nextRegion, type Region, REGIONS, movePane, neighbour, nextShown, nodeAt, type PaneNode, type PanePath, type PaneSplit, readSaved, relInside, absInside, removePane, resizeToward, type SavedPanes, type SavedTab, saveTree, savedLeaves, treeOf, setRatio, type SplitDir, splitContent, splitPane, type Strip, stripAdd, stripRemove, swapPanes } from "./panes";
+import { type Box, cycle, pathTo, type Dir, type DockMove, dockAction, paneDropZone, zoneBox, equalize, fitRatios, fitsBox, freshPaneId, heir, isLeaf, leaves, MAX_PANES, MIN_PANE_H, MIN_PANE_W, minSpan, nextRegion, type Region, REGIONS, movePane, neighbour, nextShown, nodeAt, type PaneNode, type PanePath, type PaneSplit, readSaved, relInside, absInside, removePane, resizeToward, type SavedPanes, type SavedTab, saveTree, savedLeaves, treeOf, setRatio, type SplitDir, splitContent, splitPane, type Strip, stripAdd, stripParts, stripRemove, swapPanes } from "./panes";
 import { openAboutPanel } from "./about";
 import { AppUpdates } from "./appupdates";
 import { EditorFiles } from "./editorfiles";
@@ -54,7 +55,7 @@ import { type ColonyAction, CommandPalette } from "./palette";
 import { readiness } from "./readiness";
 import { paneKey, SHORTCUTS, saveAsInitial, saveAsTarget, shortcutRows } from "./savepath";
 import { closeShortcutsPanel, openShortcutsPanel } from "./shortcuts";
-import { railFit, type RailFit } from "./railfit";
+import { railFit, type RailFit, railHidden } from "./railfit";
 import { RAIL_GAME, railGameShown, railKeyTarget, railOnScreen } from "./railgame";
 import { ReviewView } from "./review";
 import { type Run, runs } from "./runs";
@@ -114,7 +115,7 @@ document.getElementById("app")!.innerHTML = `
       <button class="win-close" title="Close" aria-label="Close"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
     </span>
   </header>
-  <nav id="rail" aria-label="Views"><div id="rail-scroll" class="rail-group"></div><div id="rail-bottom" class="rail-group" role="group" aria-label="Static kit content"></div></nav>
+  <nav id="rail" aria-label="Views"><div id="rail-cue-top" class="rail-cue" aria-hidden="true" hidden></div><div id="rail-scroll" class="rail-group"></div><div id="rail-cue-bottom" class="rail-cue" aria-hidden="true" hidden></div><div id="rail-bottom" class="rail-group" role="group" aria-label="Static kit content"></div></nav>
   <aside id="side">
     <div class="side-head"><span>Explorer</span><button id="tree-refresh" class="icon" title="Refresh"></button></div>
     <div id="tree"></div>
@@ -210,7 +211,7 @@ let activeTab = "mission";
 
 // ---- centre panes: a free split tree (kit ADR 2026-10-24 amend 2026-11-19, free tiling) ----
 // #center holds a split tree of panes (./panes.ts). Each pane has its own strip (Back / Forward,
-// then its document tabs), its own history (point 4, per pane) and its own Monaco view; any
+// a label naming the view it shows, if any, then its document tabs), its own history (point 4, per pane) and its own Monaco view; any
 // document tab kind opens in any pane, and a file may sit in two panes (one model, a view state
 // per pane). Rail views show in the focused pane, never as tabs, in one pane at a time. The
 // focused pane changes only its 1px border colour. The terminal drawer stays outside the tree.
@@ -1060,18 +1061,29 @@ function openRail(r: RailItem) {
 }
 
 /** The rail's main group scrolls at any window height: an edge with items out of view gets a
- *  fade and a 1px line in the border colour (`.fade-top` / `.fade-bottom`). The bottom group
- *  never scrolls. */
+ *  fade and a 1px line in the border colour (`.fade-top` / `.fade-bottom`), and a cue over that
+ *  edge with a chevron and the number of items it hides (u0 U0-19: the fade alone read as a
+ *  rendering glitch). The cue takes no layout space and no pointer (the wheel still scrolls
+ *  the rail under it); the scroll padding keeps an item scrolled into view clear of it. The
+ *  bottom group never scrolls. */
+const RAIL_CUE_PX = 18;
 function railFade() {
   const rail = $("rail-scroll");
   // Measured on the items, not the scroll range: the rail's own padding may stay out of view
   // while every item is in it (scrollIntoView stops at the item).
-  const items = rail.querySelectorAll<HTMLElement>(".rail-item");
-  const box = rail.getBoundingClientRect();
-  const top = !!items.length && items[0].getBoundingClientRect().top < box.top - 0.5;
-  const bottom = !!items.length && items[items.length - 1].getBoundingClientRect().bottom > box.bottom + 0.5;
-  rail.classList.toggle("fade-top", top);
-  rail.classList.toggle("fade-bottom", bottom);
+  const items = [...rail.querySelectorAll<HTMLElement>(".rail-item")].map((el) => el.getBoundingClientRect());
+  const hid = railHidden(rail.getBoundingClientRect(), items, RAIL_CUE_PX);
+  rail.classList.toggle("fade-top", hid.fadeTop);
+  rail.classList.toggle("fade-bottom", hid.fadeBottom);
+  railCue($("rail-cue-top"), "up", hid.above);
+  railCue($("rail-cue-bottom"), "down", hid.below);
+}
+function railCue(el: HTMLElement, dir: "up" | "down", n: number) {
+  const sig = n ? `${dir}${n}` : "";
+  if (el.dataset.sig === sig) return;
+  el.dataset.sig = sig;
+  el.hidden = !n;
+  el.replaceChildren(...(n ? [icon(dir, "rail-cue-svg"), h("span", { class: "rail-cue-n" }, String(n))] : []));
 }
 $("rail-scroll").addEventListener("scroll", railFade, { passive: true });
 new ResizeObserver(railFade).observe($("rail-scroll"));
@@ -1159,10 +1171,19 @@ function showSettings() {
   markSettings();
 }
 
-/** The tab strips, one per pane: Back / Forward (in each pane's markup), then documents only
- *  (runs, terminals, files). A strip has the same children whether a view or a document is
- *  shown: a rail group with more than one view (Ship, Workspace) switches inside its view
- *  (workspace.ts groupSection). */
+/** The view label of a pane strip: the icon of the view's rail item (its own icon for a view
+ *  on no rail item, Settings) and the view's name. A span, not a button: not a tab. */
+function viewLabel(t: Tab): HTMLElement {
+  const kind = RAIL.find((r) => r.views.includes(t.id))?.icon ?? t.icon;
+  const el = h("span", { class: "view-label", title: t.tip }, ...(kind ? [icon(kind, "tab-svg")] : []), h("span", { class: "lbl" }, t.label));
+  el.dataset.view = t.id;
+  return el;
+}
+
+/** The tab strips, one per pane: Back / Forward (in each pane's markup), then, when the pane
+ *  shows a view, one view label (not a tab), then the document tabs (runs, terminals, files).
+ *  The document tabs are the same whether a view or a document is shown: a rail group with
+ *  more than one view (Ship, Workspace) switches inside its view (workspace.ts groupSection). */
 function renderTabs() {
   renderRail();
   renderTopActions();
@@ -1179,9 +1200,10 @@ function renderStrip(p: Pane) {
   bar.classList.toggle("tabbar-empty", !workspace);
   renderNav(p);
   if (!workspace) return rest.replaceChildren();
-  const docs = p.strip.order
+  const parts = stripParts(p.strip, p.shown, (id) => !!tabs.get(id)?.pinned);
+  const docs = parts.docs
     .map((id) => tabs.get(id))
-    .filter((t): t is Tab => !!t && !t.pinned)
+    .filter((t): t is Tab => !!t)
     .map((t) => {
       const el = h(
         "button",
@@ -1200,14 +1222,18 @@ function renderStrip(p: Pane) {
       el.addEventListener("click", () => showIn(p, t.id));
       return el;
     });
-  // The pane's accessible name says what it shows (u0 U0-09, partly: a visible label in the
-  // strip waits on the operator, kit ADR 2026-10-24 amend 2026-11-11 point 3 keeps the strip
-  // to Back / Forward and document tabs).
+  // The pane's accessible name says what it shows.
   const shownTab = p.shown ? tabs.get(p.shown) : undefined;
   p.el.setAttribute("aria-label", shownTab ? `Pane: ${shownTab.label}` : "Pane: empty");
+  // A pane showing a view names it after Back / Forward (u0 U0-09, operator call 2026-12-05):
+  // its rail icon and its name, never a tab (no close, no drag, not in the strip's order).
+  // The focused pane's label takes the 1px border colour (CSS `.pane.focused`), so a focus
+  // change needs no redraw.
+  const viewTab = parts.view ? tabs.get(parts.view) : undefined;
+  const label = viewTab ? [viewLabel(viewTab)] : [];
   // Only the document tabs scroll.
   const docBar = h("div", { class: "tabs-docs" }, ...docs);
-  rest.replaceChildren(...(docs.length ? [h("span", { class: "tab-sep" })] : []), docBar);
+  rest.replaceChildren(...label, ...(docs.length ? [h("span", { class: "tab-sep" })] : []), docBar);
   docBar.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
@@ -4841,20 +4867,27 @@ async function runSmoke(root: string, info: StartupInfo, bootLayout: LayoutSetti
     navSteps["closed-left-history"] = navBtn("forward").disabled;
     navBtn("back").click();
     navAt("back-after-close", "inbox");
-    // The strip holds documents only (kit ADR 2026-10-24 amend 2026-11-11, point 3): after
-    // Back / Forward it has the same children with a document, a Ship view, the document
-    // again and the other Ship view active. Ship switches Git | CI/CD inside its view, the
-    // rail item reopens the member shown last, and Ctrl+7 still reaches Ship.
-    const strip = () => [...focused.rest.children].map((el) => (el.classList.contains("tabs-docs") ? `docs[${[...el.children].map((t) => relPath((t as HTMLElement).dataset.tab ?? "")).join(",")}]` : el.className)).join(" ");
+    // The strip (kit ADR 2026-10-24 amend 2026-11-11 point 3, amended by the operator call on
+    // u0 U0-09): after Back / Forward the same document tabs with a document, a Ship view, the
+    // document again and the other Ship view shown, plus exactly one view label (not a tab)
+    // while a view is shown. Ship switches Git | CI/CD inside its view, the rail item reopens
+    // the member shown last, and Ctrl+7 still reaches Ship.
+    const strip = () => [...focused.rest.children].filter((el) => !el.classList.contains("view-label")).map((el) => (el.classList.contains("tabs-docs") ? `docs[${[...el.children].map((t) => relPath((t as HTMLElement).dataset.tab ?? "")).join(",")}]` : el.className)).join(" ");
+    const viewLabels = () => [...focused.bar.querySelectorAll<HTMLElement>(".view-label")].map((el) => `${el.dataset.view}${el.matches(".tab, [data-tab]") || el.querySelector(".tab-close") ? "!tab" : ""}`).join();
     await openFile(navDoc);
     const strips: Record<string, string> = { doc: strip() };
+    const labels: Record<string, string> = { doc: viewLabels() };
     showTab("git");
     strips.view = strip();
+    labels.view = viewLabels();
     showTab(navDoc);
     strips.docAgain = strip();
+    labels.docAgain = viewLabels();
     showTab("cicd");
     strips.otherView = strip();
+    labels.otherView = viewLabels();
     navSteps["strip-same-set"] = new Set(Object.values(strips)).size === 1 && strips.doc.includes("docs[") && strips.doc.includes("smoke-nav.txt") ? true : strips;
+    navSteps["strip-view-label"] = JSON.stringify(labels) === JSON.stringify({ doc: "", view: "git", docAgain: "", otherView: "cicd" }) ? true : labels;
     navSteps["strip-no-view-switch"] = !focused.bar.querySelector(".view-switch, [role='tablist']");
     const shipNav = (id: string) => [...view(id).querySelectorAll<HTMLElement>(".ws-nav-btn")];
     const shipBtns = shipNav("cicd").map((b) => `${b.dataset.section}${b.classList.contains("active") ? "*" : ""}`).join();
@@ -5255,6 +5288,9 @@ async function runSmoke(root: string, info: StartupInfo, bootLayout: LayoutSetti
       rail.scrollTop = 0;
       railFade();
       const atTop = { fadeTop: rail.classList.contains("fade-top"), fadeBottom: rail.classList.contains("fade-bottom") };
+      // The cue over a faded edge counts the items it hides (u0 U0-19); none at the top here.
+      const cue = (id: string) => ($(id).hidden ? 0 : Number($(id).querySelector(".rail-cue-n")?.textContent ?? -1));
+      const cueTop = { up: cue("rail-cue-top"), down: cue("rail-cue-bottom") };
       const overflow = rail.scrollHeight > rail.clientHeight + 1;
       // Each item in view inside its own group (the main group scrolls, the bottom one never).
       const reach = railEls().map((el) => {
@@ -5265,6 +5301,8 @@ async function runSmoke(root: string, info: StartupInfo, bootLayout: LayoutSetti
       });
       railFade();
       const atEnd = { fadeTop: rail.classList.contains("fade-top") === overflow, fadeBottom: !rail.classList.contains("fade-bottom") };
+      const cueEnd = { up: cue("rail-cue-top"), down: cue("rail-cue-bottom") };
+      const cueOk = cueTop.up === 0 && (cueTop.down > 0) === overflow && (cueEnd.up > 0) === overflow && cueEnd.down === 0;
       // The active item scrolls into view on a view change (Cockpit, at the top, then Colony,
       // the last item of the main group).
       showTab("mission");
@@ -5281,7 +5319,7 @@ async function runSmoke(root: string, info: StartupInfo, bootLayout: LayoutSetti
       const b = rail.getBoundingClientRect();
       const activeInView = c.top >= b.top - 1 && c.bottom <= b.bottom + 1;
       const heights = railEls().map((el) => Math.round(el.getBoundingClientRect().height));
-      return { railHeight: rail.clientHeight, overflow, atTop, atEnd, fadeOk: atTop.fadeTop === false && atTop.fadeBottom === overflow && atEnd.fadeTop && atEnd.fadeBottom, reachable: reach.every(Boolean), activeInView, bottomPinned, minItem: Math.min(...heights) };
+      return { railHeight: rail.clientHeight, overflow, atTop, atEnd, fadeOk: atTop.fadeTop === false && atTop.fadeBottom === overflow && atEnd.fadeTop && atEnd.fadeBottom, cueTop, cueEnd, cueOk, reachable: reach.every(Boolean), activeInView, bottomPinned, minItem: Math.min(...heights) };
     };
     $("shell").style.width = "1024px";
     $("shell").style.height = "600px";
@@ -5293,7 +5331,7 @@ async function runSmoke(root: string, info: StartupInfo, bootLayout: LayoutSetti
     await wait(150);
     railFade();
     showTab("mission");
-    const railSmallOk = Object.values(railSmall).every((v) => v.fadeOk && v.reachable && v.activeInView && v.bottomPinned);
+    const railSmallOk = Object.values(railSmall).every((v) => v.fadeOk && v.cueOk && v.reachable && v.activeInView && v.bottomPinned);
     await log("rail-scroll-1024x600", railSmallOk, { emulated: "shell held at 1024x600 px", ...railSmall });
     // Plan colony-rail-labels-whole-words: no label breaks inside a word ("Processe/s"), none
     // runs past its item, and the rail never scrolls sideways, at the window size and at 1024x600.
