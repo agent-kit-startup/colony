@@ -569,6 +569,26 @@ pub fn set_at(root: &Path, path: &str, value: &Value) -> Result<KitConfigInfo, S
     info_at(root)
 }
 
+/// The forge views' first-run provider choice (ADR 2026-12-05 colony-forge-provider-layer, p3):
+/// the form's `git.provider` field, `github` or `gitlab` only, added when the file lacks it.
+/// Same field check, lock, scope and atomic write as a form edit (`set_at`); the member is
+/// inserted by `edit_text`, so every other byte stays as it was. A missing file is never
+/// created here (only the raw editor creates one).
+pub fn set_provider_at(root: &Path, provider: &str) -> Result<KitConfigInfo, String> {
+    if !matches!(provider, "github" | "gitlab") {
+        return Err(format!("git.provider: github or gitlab (got {provider:?}); nothing was written"));
+    }
+    let (field, value) = check_value("git.provider", &Value::String(provider.to_string()))?;
+    let _one = WRITE.lock().unwrap_or_else(|e| e.into_inner());
+    let (file, _) = resolve(root)?;
+    let text = read_text(&file)?.ok_or_else(|| format!("{} does not exist; run /agent-kit-onboard first. Nothing was written", file.display()))?;
+    let out = edit_text(&text, field.path, Some(&value))?;
+    if out != text {
+        write_atomic(&file, &out)?;
+    }
+    info_at(root)
+}
+
 /// The raw editor's save: `text` verbatim once it parses as a JSON object. `base` is the text
 /// the editor started from (none: the file was missing); a file changed on disk since then is
 /// not overwritten. A missing file is created only inside an existing `.cursor` folder.
@@ -598,6 +618,12 @@ pub fn kit_config_read(state: State<'_, AppState>) -> Result<KitConfigInfo, Stri
 #[tauri::command]
 pub fn kit_config_set(state: State<'_, AppState>, path: String, value: Value) -> Result<KitConfigInfo, String> {
     set_at(&crate::workspace::workspace_root(&state)?, &path, &value)
+}
+
+/// The Pull requests card's first-run choice: `git.provider` = `github` | `gitlab`.
+#[tauri::command]
+pub fn kit_config_set_provider(state: State<'_, AppState>, provider: String) -> Result<KitConfigInfo, String> {
+    set_provider_at(&crate::workspace::workspace_root(&state)?, &provider)
 }
 
 #[tauri::command]
@@ -760,6 +786,34 @@ mod tests {
         assert!(!info_at(&bare).unwrap().can_create);
         assert!(write_raw_at(&bare, "{}", None).unwrap_err().contains("no .cursor folder"));
         assert!(!bare.join(REL_DIR).exists());
+    }
+
+    #[test]
+    fn the_first_run_provider_choice_adds_only_git_provider() {
+        let root = folder("provider");
+        // The scanner's profile without a provider (no origin when doctor ran).
+        let t = "{\n  \"schemaVersion\": 1,\n  \"git\": {\n    \"workflow\": \"homolog-prod\"\n  },\n  \"stack\": {\"language\": \"rust\"}\n}\n";
+        std::fs::write(file(&root), t).unwrap();
+        let info = set_provider_at(&root, "gitlab").unwrap();
+        let want = t.replace("\"workflow\": \"homolog-prod\"\n", "\"workflow\": \"homolog-prod\",\n    \"provider\": \"gitlab\"\n");
+        assert_eq!(std::fs::read_to_string(file(&root)).unwrap(), want, "one member added, every other byte unchanged");
+        assert_eq!(info.text.as_deref(), Some(want.as_str()));
+        // No git object at all: added at the end of the document.
+        std::fs::write(file(&root), "{\"schemaVersion\": 1}").unwrap();
+        set_provider_at(&root, "github").unwrap();
+        assert_eq!(std::fs::read_to_string(file(&root)).unwrap(), "{\"schemaVersion\": 1, \"git\": {\"provider\":\"github\"}}");
+        // Only the two forges Colony's views support; nothing else reaches the file.
+        for bad in ["bitbucket", "other", "GitLab", "", "--hostname", "gitlab\n"] {
+            assert!(set_provider_at(&root, bad).unwrap_err().contains("nothing was written"), "{bad:?}");
+        }
+        assert_eq!(std::fs::read_to_string(file(&root)).unwrap(), "{\"schemaVersion\": 1, \"git\": {\"provider\":\"github\"}}");
+        // A missing file is not created (the raw editor's job), and a broken one is not touched.
+        let missing = folder("provider-missing");
+        assert!(set_provider_at(&missing, "gitlab").unwrap_err().contains("does not exist"));
+        assert!(!file(&missing).exists());
+        std::fs::write(file(&root), "{ broken").unwrap();
+        assert!(set_provider_at(&root, "gitlab").is_err());
+        assert_eq!(std::fs::read_to_string(file(&root)).unwrap(), "{ broken");
     }
 
     #[test]

@@ -10,6 +10,7 @@
 //! is mapped into the gh-shaped records every consumer reads in one place, `forge/gitlab.rs`
 //! (point 4), so the merge gates in `hostreq.rs`, the worktree code and the frontend keep one
 //! shape.
+//! The first-run provider choice and its login check live in `forge/setup.rs` (p3).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -21,6 +22,7 @@ use tauri::State;
 use crate::{gitops, kitconfig, tools, workspace, AppState};
 
 mod gitlab;
+pub mod setup;
 pub use gitlab::is_gitlab;
 
 const MAX_OUTPUT_BYTES: usize = 400 * 1024;
@@ -276,20 +278,56 @@ pub fn resolve(config: Option<&str>, remote: Option<&str>) -> Resolved {
     Resolved { provider, host, hint: (!hints.is_empty()).then(|| hints.join("; ")) }
 }
 
+/// What the repository's `.cursor/agent-kit.config.json` says about `git.provider`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ConfigProvider {
+    /// No file (or no `.cursor` folder).
+    NoFile,
+    /// A refused symlink, an unreadable file, invalid JSON, or a non-string `git.provider`.
+    Unusable,
+    /// The file parses and has no `git.provider` (or `null`): the first-run choice.
+    Absent,
+    Set(String),
+}
+
+pub(crate) fn config_state(top: &Path) -> ConfigProvider {
+    let Ok((file, _)) = kitconfig::resolve(top) else { return ConfigProvider::Unusable };
+    let text = match std::fs::read_to_string(&file) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return ConfigProvider::NoFile,
+        Err(_) => return ConfigProvider::Unusable,
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else { return ConfigProvider::Unusable };
+    if !v.is_object() {
+        return ConfigProvider::Unusable;
+    }
+    match v.pointer("/git/provider") {
+        None | Some(Value::Null) => ConfigProvider::Absent,
+        Some(Value::String(s)) => ConfigProvider::Set(s.clone()),
+        Some(_) => ConfigProvider::Unusable,
+    }
+}
+
 /// `git.provider` from the repository's `.cursor/agent-kit.config.json` (refused symlinks
 /// and unreadable files count as absent).
 fn config_provider(top: &Path) -> Option<String> {
-    let (file, _) = kitconfig::resolve(top).ok()?;
-    let text = std::fs::read_to_string(file).ok()?;
-    let v: Value = serde_json::from_str(&text).ok()?;
-    v.pointer("/git/provider").and_then(Value::as_str).map(str::to_string)
+    match config_state(top) {
+        ConfigProvider::Set(s) => Some(s),
+        _ => None,
+    }
+}
+
+/// The repository top of `cwd` and its `origin` URL: the inputs of `resolve`.
+pub(crate) fn repo_inputs(cwd: &Path) -> (PathBuf, Option<String>) {
+    let top = gitops::git(cwd, &["rev-parse", "--show-toplevel"]).map(|t| PathBuf::from(t.trim())).unwrap_or_else(|_| cwd.to_path_buf());
+    // `remote get-url` applies url.<base>.insteadOf rewrites, as gh and glab see the URL.
+    let remote = gitops::git(cwd, &["remote", "get-url", "origin"]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    (top, remote)
 }
 
 /// Resolve the provider of the repository that holds `cwd`.
 pub fn resolve_dir(cwd: &Path) -> Resolved {
-    let top = gitops::git(cwd, &["rev-parse", "--show-toplevel"]).map(|t| PathBuf::from(t.trim())).unwrap_or_else(|_| cwd.to_path_buf());
-    // `remote get-url` applies url.<base>.insteadOf rewrites, as gh and glab see the URL.
-    let remote = gitops::git(cwd, &["remote", "get-url", "origin"]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let (top, remote) = repo_inputs(cwd);
     resolve(config_provider(&top).as_deref(), remote.as_deref())
 }
 

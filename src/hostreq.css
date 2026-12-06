@@ -81,3 +81,15 @@ button.prd-tab.on { border-color: var(--blue); color: var(--text-primary); }
 .prd-wait[hidden] { display: none; }
 .hostreq-pointer { border-top: 1px solid var(--border); padding: 4px 0; }
 .hostreq-pointer:first-child { border-top: 0; }
+
+/* First-run forge choice (src/forgesetup.ts). The selected option changes only its 1px border
+   colour: no accent bar, inset shadow or tinted background. */
+.forge-setup { display: flex; flex-direction: column; gap: 6px; padding: 8px; margin-bottom: 6px; border: 1px solid var(--border); border-radius: var(--mc-radius-chrome); }
+.forge-setup-title { font-weight: 500; color: var(--text-primary); }
+.forge-setup-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+button.forge-choice { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--mc-radius-chrome); background: transparent; }
+button.forge-choice[aria-pressed="true"] { border-color: var(--blue); }
+.forge-setup-host { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.forge-setup-host-input { flex: 1 1 180px; min-width: 0; max-width: 280px; }
+.forge-login-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; }
+.forge-login { font-family: var(--mc-font-mono); overflow-wrap: anywhere; user-select: all; }
