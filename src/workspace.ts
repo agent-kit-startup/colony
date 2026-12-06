@@ -5,7 +5,7 @@
 // strip. Each section is its own pinned view (src/main.ts WORKSPACE_SECTIONS), so Back /
 // Forward, `view:<section>` and the palette reach it like any other view. Every rail group
 // with several views switches this way (groupSection): Ship's Git | CI/CD too (amend
-// 2026-11-11, point 3), so the tab strip holds documents only.
+// 2026-11-11, point 3), so the tab strip holds no view tab (only a label naming the view).
 import { h } from "./api";
 import { icon, type IconKind } from "./icons";
 

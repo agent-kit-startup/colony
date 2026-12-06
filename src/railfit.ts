@@ -1,5 +1,6 @@
 // Rail labels read as whole words (plan colony-rail-labels-whole-words): no label breaks
-// inside a word, no label runs past its item, the rail never scrolls sideways. No imports, so
+// inside a word, no label runs past its item, the rail never scrolls sideways. railHidden
+// counts the items a short window leaves out of view (the cue at a faded edge). No imports, so
 // scripts/*.test.mjs loads the verdict; the COLONY_SMOKE run in src/main.ts measures the DOM.
 
 /** Horizontal extent of one line box, in CSS px. */
@@ -43,6 +44,36 @@ export function railFitVerdict(railOverflowX: number, labels: LabelGeometry[]): 
   });
   const ok = railOverflowX <= 0 && fits.every((f) => !f.broken.length && !f.overflow);
   return { ok, railOverflowX, labels: fits };
+}
+
+/** Vertical extent of a box, in CSS px. */
+export interface VSpan {
+  top: number;
+  bottom: number;
+}
+
+export interface RailHidden {
+  /** Items wholly or partly out of view above / below: the edge fades (`.fade-top` /
+   *  `.fade-bottom`). */
+  fadeTop: boolean;
+  fadeBottom: boolean;
+  /** Items the cue at that edge stands for (0: no cue): each item whose middle is out of view
+   *  or under the cue (`cue` px at the faded edge), at least 1 while the edge fades. */
+  above: number;
+  below: number;
+}
+
+/** The rail's main group at a small window height (ADR 2026-10-24 amend 2026-10-28 point 6:
+ *  it scrolls, with a fade on an edge that has items out of view; u0 U0-19: a fade alone reads
+ *  as a rendering glitch, so the edge also says how many items it hides). `box`: the scroll
+ *  area, `items`: the rail items in order, `cue`: the height of the cue at a faded edge. */
+export function railHidden(box: VSpan, items: VSpan[], cue = 0): RailHidden {
+  const fadeTop = !!items.length && items[0].top < box.top - SLACK;
+  const fadeBottom = !!items.length && items[items.length - 1].bottom > box.bottom + SLACK;
+  const mid = (r: VSpan) => (r.top + r.bottom) / 2;
+  const above = fadeTop ? Math.max(1, items.filter((r) => mid(r) < box.top + cue).length) : 0;
+  const below = fadeBottom ? Math.max(1, items.filter((r) => mid(r) > box.bottom - cue).length) : 0;
+  return { fadeTop, fadeBottom, above, below };
 }
 
 /** Line boxes of text[start, end) in one text node, merged per line (same top). */

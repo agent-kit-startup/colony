@@ -239,8 +239,15 @@ export class PullRequestsSection {
       sel,
       num,
       h("span", { class: "pr-title ellipsis", title }, title),
-      h("span", { class: "pr-meta dim small ellipsis", title: s((p.author as J | undefined)?.login) }, `${authorName(p.author)} · ${ago(p.createdAt)}`),
-      ...(bot ? [chip("Bot", "pr-bot")] : []),
+      // Author (shrinks first, with an ellipsis), age and the Bot chip in one cell; a narrow list
+      // drops the author before the age (src/hostreq.css, container `prlist`).
+      h(
+        "span",
+        { class: "pr-meta dim small", title: s((p.author as J | undefined)?.login) },
+        h("span", { class: "pr-by ellipsis" }, authorName(p.author)),
+        h("span", { class: "pr-age" }, ago(p.createdAt)),
+        ...(bot ? [chip("Bot", "pr-bot")] : []),
+      ),
       badge,
       stateChip,
       h("span", { class: "pr-act" }, ...acts),
