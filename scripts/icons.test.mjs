@@ -94,7 +94,7 @@ test("straight lines, rects and circles sit on the pixel grid", () => {
 
 test("the chrome sizes the icons at 16px, one unit per pixel", () => {
   const css = read("styles.css");
-  for (const sel of [".rail-icon", ".tab-svg", "#win-controls svg", "#btn-top-more svg", ".dock-group svg", ".term-toggle svg"]) {
+  for (const sel of [".rail-icon", ".tab-svg", ".rail-cue-svg", "#win-controls svg", "#btn-top-more svg", ".dock-group svg", ".term-toggle svg"]) {
     const rule = css.split("\n").find((l) => l.startsWith(`${sel} {`));
     assert.ok(rule, sel);
     assert.match(rule, /width: 16px; height: 16px;/, sel);

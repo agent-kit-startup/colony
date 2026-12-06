@@ -28,32 +28,48 @@ button.pr-filter { padding: 2px 8px; font-size: var(--mc-chrome-subtitle-size); 
 button.pr-filter.on { border-color: var(--blue); color: var(--text-primary); }
 .pr-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 6px; margin-bottom: 4px; border: 1px solid var(--border); border-radius: var(--mc-radius-chrome); }
 .pr-bulk[hidden] { display: none; }
-/* One column template for the whole list (rows are subgrids), so select, number, author,
-   checks, state and action line up across rows and an absent Bot chip or action leaves its
-   own cell empty instead of shifting the row. The title is the only flexible track, with a
-   16ch floor; as the list narrows it drops author/age first, then the checks chip, then
-   moves the action under the title and drops the state chip, never the title (container `prlist`, the list's own width). */
-.pr-list { container: prlist / inline-size; display: grid; grid-template-columns: auto auto minmax(min(16ch, 100%), 1fr) auto auto auto auto auto; column-gap: 6px; row-gap: 2px; align-items: center; }
+/* One column template for the whole list (rows are subgrids), so select, number, title, meta,
+   checks, state and action line up across rows and an absent Bot chip or action leaves its own
+   cell empty instead of shifting the row. The title is the only flexible track and takes the
+   slack; the other tracks keep their content width. Container `prlist` (the list's own width);
+   thresholds from the measured content at the 13px UI font:
+   - one line from 681px: the fixed tracks take ~460-510px (select 13, number 25-38, meta up to
+     its 180px cap, checks 30-42, state up to 88 "checks running", action up to 101 "Update
+     branch", gaps, row padding), which leaves the title >= ~24ch;
+   - two lines up to 680px (the Git bento tile at 1440 and 1920 is ~410-560px): title and
+     action on the first, meta (author, age, Bot), checks and state on the second, in the same
+     columns; the state and the action share their two tracks, so the title gets the list minus
+     ~170px (~230px at 400) and the meta line minus ~200px;
+   - the second line then drops the author (the meta cell under age + Bot + ~4ch, <= 320px),
+     the age (under age + Bot, <= 280px) and the checks chip (<= 240px); the state chip, the
+     action and the title stay. */
+.pr-list { container: prlist / inline-size; display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto auto auto; column-gap: 6px; row-gap: 2px; align-items: center; }
 .pr-list > :not(.pr-row) { grid-column: 1 / -1; }
 .pr-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; padding: 3px 6px; border: 1px solid transparent; border-radius: var(--mc-radius-chrome); min-width: 0; }
-.pr-row > .pr-select { grid-column: 1; }
-.pr-row > .pr-num { grid-column: 2; justify-self: start; }
-.pr-row > .pr-title { grid-column: 3; }
-.pr-row > .pr-meta { grid-column: 4; }
-.pr-row > .pr-bot { grid-column: 5; }
-.pr-row > .pr-checks { grid-column: 6; justify-self: start; }
-.pr-row > .pr-state { grid-column: 7; justify-self: start; }
-.pr-row > .pr-act { grid-column: 8; justify-self: end; }
-@container prlist (max-width: 640px) { .pr-row > .pr-meta { display: none; } }
-@container prlist (max-width: 440px) { .pr-row > .pr-checks { display: none; } }
-/* A narrow list (a pane of ~300px) moves the action under the title, so the row never
-   overflows its tile. */
-@container prlist (max-width: 400px) { .pr-row > .pr-act { grid-column: 3 / -1; grid-row: 2; justify-self: start; } }
-@container prlist (max-width: 360px) { .pr-row > .pr-state { display: none; } }
+.pr-row > .pr-select { grid-column: 1; grid-row: 1; }
+.pr-row > .pr-num { grid-column: 2; grid-row: 1; justify-self: start; }
+.pr-row > .pr-title { grid-column: 3; grid-row: 1; }
+.pr-row > .pr-meta { grid-column: 4; grid-row: 1; max-width: 180px; }
+.pr-row > .pr-checks { grid-column: 5; grid-row: 1; justify-self: start; }
+.pr-row > .pr-state { grid-column: 6; grid-row: 1; justify-self: start; }
+.pr-row > .pr-act { grid-column: 7; grid-row: 1; justify-self: end; }
+@container prlist (max-width: 680px) {
+  .pr-row > .pr-title { grid-column: 3 / 6; }
+  .pr-row > .pr-act { grid-column: 6 / 8; }
+  .pr-row > .pr-meta { grid-column: 3 / 5; grid-row: 2; max-width: none; }
+  .pr-row > .pr-checks { grid-row: 2; }
+  .pr-row > .pr-state { grid-column: 6 / 8; grid-row: 2; justify-self: end; }
+}
+@container prlist (max-width: 320px) { .pr-meta > .pr-by { display: none; } .pr-meta > .pr-by + .pr-age::before { content: none; } }
+@container prlist (max-width: 280px) { .pr-meta > .pr-age { display: none; } }
+@container prlist (max-width: 240px) { .pr-row > .pr-checks { display: none; } }
 .pr-row:hover { border-color: var(--border); }
 .pr-row.is-selected, .pr-row:focus-within { border-color: var(--blue); }
 .pr-row .pr-title { min-width: 0; }
-.pr-row .pr-meta { max-width: 180px; }
+.pr-row .pr-meta { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
+.pr-meta > .pr-by { min-width: 0; }
+.pr-meta > .pr-age { flex: none; white-space: nowrap; }
+.pr-by + .pr-age::before { content: "\00b7  "; }
 .pr-row .pr-num { padding: 0; }
 .pr-row .pr-act:empty { display: none; }
 .pr-row .pr-act button { padding: 2px 8px; }

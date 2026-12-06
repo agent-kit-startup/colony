@@ -358,6 +358,14 @@ export function stripRemove(s: Strip, id: string): Strip {
   return { order: s.order.filter((x) => x !== id) };
 }
 
+/** What a pane's strip draws after Back / Forward (kit ADR 2026-10-24, amend of the 2026-11-11
+ *  menus IA point 3, operator call u0 U0-09): `view`, the one view label when the pane shows a
+ *  view (rail or Settings: not a tab, never closed or dragged, never in `order`), else null;
+ *  `docs`, the document tabs in order, never a view. */
+export function stripParts(s: Strip, shown: string | null, isView: (id: string) => boolean): { view: string | null; docs: string[] } {
+  return { view: shown && isView(shown) ? shown : null, docs: s.order.filter((id) => !isView(id)) };
+}
+
 /** What a pane shows after its shown tab `closed` leaves it: the last place in its history
  *  that still exists (`back`, when the caller found one), else the tab that sat next to the
  *  closed one (the one after it, else the one before), else nothing. */
