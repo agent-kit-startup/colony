@@ -43,8 +43,9 @@ function parse(css) {
           const m = /^@([\w-]+)\s*([\s\S]*)$/.exec(head);
           out.push({ at: m[1], prelude: m[2].trim(), children: block() });
         } else {
+          const from = i;
           skipBody();
-          out.push({ selector: head });
+          out.push({ selector: head, body: css.slice(from, i - 1) });
         }
         start = i;
         continue;
@@ -126,4 +127,49 @@ test("each centre view is the named size container cv, and the views query it", 
   // Git/CI bento: one column, two tracks from 900, the wide variant from 1500.
   assert.match(css, /@container cv \(min-width: 900px\) \{[\s\S]*?\.git-bento \{ grid-template-columns: minmax\(480px, 1\.4fr\) minmax\(400px, 1fr\); \}/);
   assert.match(css, /@container cv \(min-width: 1500px\) \{ \.git-bento \{ grid-template-columns: minmax\(0, 1\.6fr\) minmax\(560px, 1fr\); \} \}/);
+});
+
+/** The `@container prlist (max-width: Npx)` rules of hostreq.css: { max, selector, body }. */
+function prlistRules() {
+  const out = [];
+  for (const n of parse(strip(read("hostreq.css")))) {
+    if (n.at !== "container" || !/^prlist\b/.test(n.prelude)) continue;
+    const m = /^prlist \(max-width: (\d+)px\)$/.exec(n.prelude);
+    assert.ok(m, `prlist rules are max-width only: ${n.prelude}`);
+    for (const r of n.children) if (r.selector) out.push({ max: Number(m[1]), selector: r.selector, body: r.body });
+  }
+  return out;
+}
+/** Selectors a prlist list `w` px wide hides (display: none). */
+const prHidden = (w) => prlistRules().filter((r) => w <= r.max && /display:\s*none/.test(r.body)).map((r) => r.selector);
+/** The widest list that still hides `cls`, or 0 when no rule hides it. */
+const hideBelow = (cls) => Math.max(0, ...prlistRules().filter((r) => r.selector.endsWith(cls) && /display:\s*none/.test(r.body)).map((r) => r.max));
+
+test("the PR list keeps author, age, checks, state and action at the Git tile widths (u4 fix of U0-03)", () => {
+  const css = read("hostreq.css");
+  // One shared template: the title is the only flexible track and takes the slack.
+  const tpl = /\.pr-list \{[^}]*grid-template-columns: ([^;]+);/.exec(css)?.[1];
+  assert.equal(tpl, "auto auto minmax(0, 1fr) auto auto auto auto");
+  assert.match(css, /\.pr-row \{[^}]*grid-template-columns: subgrid;/);
+  // The Git bento's Pull requests tile at 1440 (~410px), its narrow pane cases, and 1920 (~560px).
+  for (const w of [320.5, 360, 400, 412, 480, 560, 680, 900]) {
+    const hidden = prHidden(w);
+    for (const cls of [".pr-by", ".pr-age", ".pr-checks", ".pr-state", ".pr-act", ".pr-title", ".pr-meta"]) {
+      assert.equal(hidden.some((s) => s.endsWith(cls)), false, `${cls} hidden at ${w}px`);
+    }
+  }
+  // Under 681px each row is two lines: title + action, then meta + checks + state.
+  const two = prlistRules().filter((r) => r.max === 680);
+  const at = (cls) => two.find((r) => r.selector === `.pr-row > ${cls}`)?.body ?? "";
+  assert.match(at(".pr-title"), /grid-column: 3 \/ 6/);
+  assert.match(at(".pr-meta"), /grid-row: 2/);
+  assert.match(at(".pr-checks"), /grid-row: 2/);
+  assert.match(at(".pr-state"), /grid-column: 6 \/ 8; grid-row: 2/);
+  assert.match(at(".pr-act"), /grid-column: 6 \/ 8/);
+  // Narrow tiles drop the author first, then the age, then the checks; never state/action/title.
+  assert.equal(hideBelow(".pr-by"), 320);
+  assert.equal(hideBelow(".pr-age"), 280);
+  assert.equal(hideBelow(".pr-checks"), 240);
+  for (const cls of [".pr-state", ".pr-act", ".pr-title", ".pr-num", ".pr-select"]) assert.equal(hideBelow(cls), 0, cls);
+  assert.deepEqual(prHidden(300).sort(), [".pr-meta > .pr-by"]);
 });
