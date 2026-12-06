@@ -103,6 +103,62 @@ export function setRatio(root: PaneNode, path: PanePath, ratio: number): PaneNod
   return replaceAt(root, path, { ...n, ratio: clampRatio(ratio) });
 }
 
+// ---- pixel floors (kit plan colony-ux-panes-bento-rail u2, u0 finding U0-11) ---------------
+// A ratio alone let a pane shrink to a tenth of its split (about 110px at 1440, 67px at 942).
+// Every pane keeps a floor in CSS px wherever its box allows: a split is refused when the tree
+// it makes cannot keep every pane at its floor in the centre, a drag or a keyboard step stops at it, and a window resize shows the
+// tree with its ratios fitted to the floors (the saved ratios stay, so they come back with the
+// room). When the box is smaller than the whole tree's floor, the room is shared in proportion
+// to the floors: no pane is dropped and none collapses to nothing.
+
+/** A pane's floor: its strip (32px) plus a usable view. */
+export const MIN_PANE_W = 320;
+export const MIN_PANE_H = 200;
+/** The divider line between two halves of a split. */
+export const DIVIDER_PX = 1;
+
+/** The least room `n` needs across `dir` (`right`: its width, `down`: its height): a pane its
+ *  floor, a split along that axis both halves and the divider, a split the other way the larger
+ *  half. */
+export function minSpan(n: PaneNode, dir: SplitDir): number {
+  if (isLeaf(n)) return dir === "right" ? MIN_PANE_W : MIN_PANE_H;
+  const a = minSpan(n.a, dir);
+  const b = minSpan(n.b, dir);
+  return n.split === dir ? a + b + DIVIDER_PX : Math.max(a, b);
+}
+
+/** The first half's share of a split whose two halves have `total` px between them (the divider
+ *  left out), kept so the halves keep their floors `minA` and `minB` and inside [MIN_RATIO,
+ *  MAX_RATIO]. When both floors do not fit, the share follows the floors. */
+export function clampRatioPx(ratio: number, total: number, minA: number, minB: number): number {
+  if (!(total > 0)) return clampRatio(ratio);
+  const byFloors = clampRatio(minA / (minA + minB));
+  if (minA + minB > total) return byFloors;
+  const lo = Math.max(MIN_RATIO, minA / total);
+  const hi = Math.min(MAX_RATIO, 1 - minB / total);
+  if (lo > hi) return byFloors;
+  return Math.min(hi, Math.max(lo, Number.isFinite(ratio) ? ratio : 0.5));
+}
+
+/** The tree as shown in a `w` by `h` px box: every split's ratio fitted (clampRatioPx) to the
+ *  room its halves really get. Nodes that need no change are returned as they are. */
+export function fitRatios(n: PaneNode, w: number, h: number): PaneNode {
+  if (isLeaf(n)) return n;
+  const across = n.split === "right";
+  const total = Math.max(0, (across ? w : h) - DIVIDER_PX);
+  const ratio = clampRatioPx(n.ratio, total, minSpan(n.a, n.split), minSpan(n.b, n.split));
+  const first = total * ratio;
+  const a = fitRatios(n.a, across ? first : w, across ? h : first);
+  const b = fitRatios(n.b, across ? total - first : w, across ? h : total - first);
+  return ratio === n.ratio && a === n.a && b === n.b ? n : { ...n, ratio, a, b };
+}
+
+/** Whether every pane of `n` keeps its floor in a `w` by `h` px box (a split is refused when
+ *  the tree it makes would not: the other panes give up room down to their own floors first). */
+export function fitsBox(n: PaneNode, w: number, h: number): boolean {
+  return minSpan(n, "right") <= w && minSpan(n, "down") <= h;
+}
+
 // ---- keyboard: direction, swap, move, resize, equalize (plan to-do t3) -------------------
 
 /** A direction on screen. Left and right cross a `right` split, up and down a `down` split. */
@@ -164,6 +220,22 @@ export function cycle(root: PaneNode, id: string, step: 1 | -1): string | null {
   const i = ids.indexOf(id);
   if (i < 0 || ids.length < 2) return null;
   return ids[(i + step + ids.length) % ids.length];
+}
+
+/** The window's keyboard regions in F6 order (u0 U0-20): the rail, the Explorer, the panes,
+ *  the terminal drawer. */
+export type Region = "rail" | "side" | "panes" | "drawer";
+export const REGIONS: readonly Region[] = ["rail", "side", "panes", "drawer"];
+
+/** The region F6 (`step` 1) or Shift+F6 (-1) moves to from `current`, among the `shown` ones
+ *  (in REGIONS order), wrapping. From outside every shown region both go to the panes (else
+ *  the first shown region). Null when no region is shown. */
+export function nextRegion(shown: readonly Region[], current: Region | null, step: 1 | -1): Region | null {
+  const order = REGIONS.filter((r) => shown.includes(r));
+  if (!order.length) return null;
+  const i = current ? order.indexOf(current) : -1;
+  if (i < 0) return order.includes("panes") ? "panes" : order[0];
+  return order[(i + step + order.length) % order.length];
 }
 
 /** The tree with the panes `a` and `b` trading places (unchanged unless both are in it). */

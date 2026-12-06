@@ -27,7 +27,7 @@ import { type DocTodo, renderDoc } from "./docpreview";
 import { planActions } from "./plancrud";
 import { closePlanMenu } from "./planmenu";
 import { type EditorView, Editors, editorStatus } from "./editor";
-import { type Box, cycle, pathTo, type Dir, type DockMove, dockAction, paneDropZone, zoneBox, equalize, freshPaneId, heir, isLeaf, leaves, MAX_PANES, movePane, neighbour, nextShown, nodeAt, type PaneNode, type PanePath, type PaneSplit, readSaved, relInside, absInside, removePane, resizeToward, type SavedPanes, type SavedTab, saveTree, savedLeaves, treeOf, setRatio, type SplitDir, splitContent, splitPane, type Strip, stripAdd, stripRemove, swapPanes } from "./panes";
+import { type Box, cycle, pathTo, type Dir, type DockMove, dockAction, paneDropZone, zoneBox, equalize, fitRatios, fitsBox, freshPaneId, heir, isLeaf, leaves, MAX_PANES, MIN_PANE_H, MIN_PANE_W, minSpan, nextRegion, type Region, REGIONS, movePane, neighbour, nextShown, nodeAt, type PaneNode, type PanePath, type PaneSplit, readSaved, relInside, absInside, removePane, resizeToward, type SavedPanes, type SavedTab, saveTree, savedLeaves, treeOf, setRatio, type SplitDir, splitContent, splitPane, type Strip, stripAdd, stripRemove, swapPanes } from "./panes";
 import { openAboutPanel } from "./about";
 import { AppUpdates } from "./appupdates";
 import { EditorFiles } from "./editorfiles";
@@ -103,8 +103,8 @@ document.getElementById("app")!.innerHTML = `
       <button data-cmd="interactive" title="The engine's own CLI (claude or codex) in a terminal tab, on your login">Open interactive</button>
       <button data-cmd="start-project">Start a project</button>
       <button id="btn-plans" aria-haspopup="menu" aria-expanded="false" title="Plans: view them, or create one in the backlog">Plans<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5 8 10l3.5-3.5"/></svg></button>
-      <button id="btn-top-more" aria-haspopup="menu" aria-expanded="false" title="More agent actions (the ones that do not fit the top bar)" aria-label="More agent actions" hidden><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></button>
     </span>
+    <button id="btn-top-more" aria-haspopup="menu" aria-expanded="false" title="More agent actions (the ones that do not fit the top bar)" aria-label="More agent actions" hidden><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3"/><circle cx="8" cy="8" r="1.3"/><circle cx="12.5" cy="8" r="1.3"/></svg></button>
     <button id="btn-quick" title="Quick open (Ctrl+P)">Go to file</button>
     <button id="btn-editor" title="Open the current file (or the folder) in your editor (Ctrl+Shift+E). Right-click a file in the Explorer for that file.">Open in editor</button>
     <button id="btn-settings" class="icon" title="Settings: skin, title bar, rail, engine, integrations, settings.json" aria-label="Settings"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
@@ -320,6 +320,9 @@ function editorViewOf(p: Pane): EditorView {
   return p.editor;
 }
 
+/** Each split box drawn by renderPaneTree, with its path in the tree (fitPaneFlex sets them). */
+let splitBoxes: { box: HTMLElement; path: PanePath }[] = [];
+
 let focused = makePane("p1");
 panes.set(focused.id, focused);
 focused.el.classList.add("focused");
@@ -332,22 +335,63 @@ renderPaneTree();
  *  in one is moved, never rebuilt). A divider between two halves resizes them. */
 function renderPaneTree() {
   if (zoomed) setZoom(null);
+  splitBoxes = [];
   const build = (n: PaneNode, path: PanePath): HTMLElement => {
     if (isLeaf(n)) return panes.get(n.pane)!.el;
     const a = build(n.a, [...path, "a"]);
     const b = build(n.b, [...path, "b"]);
-    a.style.flex = `${n.ratio} 1 0`;
-    b.style.flex = `${1 - n.ratio} 1 0`;
     const divider = h("div", { class: "pane-divider", "data-dir": n.split, title: "Drag to resize the panes" });
     const box = h("div", { class: "pane-split", "data-dir": n.split }, a, divider, b);
     paneDivider(divider, box, path, n.split);
+    splitBoxes.push({ box, path });
     return box;
   };
   const root = build(paneTree, []);
   root.style.flex = "1 1 0";
   $("panes").replaceChildren(root);
   $("panes").classList.toggle("multi", panes.size > 1);
+  fitPaneFlex();
   panesChanged();
+}
+
+/** The centre's box in px (the room the whole tree shares). */
+function panesBox(): { w: number; h: number } {
+  const r = $("panes").getBoundingClientRect();
+  return { w: r.width, h: r.height };
+}
+
+/** Every split's halves sized from the tree with its ratios fitted to the pane floors in the
+ *  centre's box (u0 U0-11): what the screen shows; `paneTree` keeps the ratios as set, so they
+ *  come back when the window grows again. Before the first layout (a 0px box) the ratios are
+ *  used as they are. */
+function fitPaneFlex() {
+  const { w, h: hh } = panesBox();
+  const shown = w > 0 && hh > 0 ? fitRatios(paneTree, w, hh) : paneTree;
+  for (const { box, path } of splitBoxes) {
+    const n = nodeAt(shown, path);
+    if (!n || isLeaf(n)) continue;
+    (box.firstElementChild as HTMLElement).style.flex = `${n.ratio} 1 0`;
+    (box.lastElementChild as HTMLElement).style.flex = `${1 - n.ratio} 1 0`;
+  }
+}
+// A window resize, the drawer or the Explorer moving: the floors are fitted again, once a frame.
+{
+  let frame = 0;
+  new ResizeObserver(() => {
+    if (!frame) frame = requestAnimationFrame(() => {
+      frame = 0;
+      fitPaneFlex();
+    });
+  }).observe($("panes"));
+}
+
+/** Whether the tree after splitting pane `at` along `dir` keeps every pane at its floor in the
+ *  centre; says why not in the status bar. Unmeasured (no layout yet): allowed. */
+function splitFits(at: Pane, dir: SplitDir, what = "Split"): boolean {
+  const { w, h: hh } = panesBox();
+  if (!(w > 0 && hh > 0) || fitsBox(splitPane(paneTree, at.id, dir, freshPaneId(panes.keys())), w, hh)) return true;
+  status(`${what}: no room for another pane ${dir === "right" ? "side by side" : "one above the other"} here (each pane keeps at least ${MIN_PANE_W} × ${MIN_PANE_H} px)`);
+  return false;
 }
 
 /** A divider drag sets its split's ratio (the drawer's splitter helper, then every visible
@@ -363,10 +407,11 @@ function paneDivider(divider: HTMLElement, box: HTMLElement, path: PanePath, dir
     start = dir === "right" ? first.width : first.height;
   });
   splitter(divider, (dx, dy) => {
-    paneTree = setRatio(paneTree, path, (start + (dir === "right" ? dx : dy)) / total);
-    const n = nodeAt(paneTree, path) as PaneSplit;
-    (box.firstElementChild as HTMLElement).style.flex = `${n.ratio} 1 0`;
-    (box.lastElementChild as HTMLElement).style.flex = `${1 - n.ratio} 1 0`;
+    // Stops at the pane floors (u0 U0-11): the ratio kept is the one on screen.
+    const { w, h: hh } = panesBox();
+    const next = setRatio(paneTree, path, (start + (dir === "right" ? dx : dy)) / total);
+    paneTree = w > 0 && hh > 0 ? fitRatios(next, w, hh) : next;
+    fitPaneFlex();
   });
 }
 
@@ -517,6 +562,7 @@ function splitFocused(dir: SplitDir) {
   if (!workspace) return status("Open a folder first");
   if (panes.size >= MAX_PANES) return status(`Split: at most ${MAX_PANES} panes`);
   const src = focused;
+  if (!splitFits(src, dir)) return;
   const id = freshPaneId(panes.keys());
   const p = makePane(id);
   panes.set(id, p);
@@ -587,6 +633,36 @@ function focusCycle(step: 1 | -1) {
   focusInto(panes.get(id)!);
 }
 
+/** The keyboard region an element sits in (u0 U0-20), or null. */
+function regionOf(el: Element | null): Region | null {
+  if (!el) return null;
+  if (el.closest("#rail")) return "rail";
+  if (el.closest("#side")) return "side";
+  if (el.closest("#panes")) return "panes";
+  if (el.closest("#bottom")) return "drawer";
+  return null;
+}
+
+/** Go → Focus the next / previous region (F6 / Shift+F6): the keyboard moves between the rail
+ *  (its current item), the Explorer, the focused pane (what it shows, focusInto) and the
+ *  drawer's terminal. A hidden Explorer or a closed drawer is skipped, and so is a region that
+ *  could not take the focus (a drawer with no shell). */
+function focusRegion(step: 1 | -1) {
+  if (!workspace) return status("Focus: open a folder first");
+  const shown = REGIONS.filter((r) => (r === "side" ? !shell.classList.contains("no-side") : r === "drawer" ? !shell.classList.contains("no-bottom") : true));
+  let from = regionOf(document.activeElement);
+  for (let i = 0; i < shown.length; i++) {
+    const to = nextRegion(shown, from, step);
+    if (!to) return;
+    if (to === "rail") ($("rail").querySelector<HTMLElement>(".rail-item.active") ?? $("rail").querySelector<HTMLElement>(".rail-item"))?.focus();
+    else if (to === "side") $("tree").focus({ preventScroll: true });
+    else if (to === "panes") focusInto(focused);
+    else terminals.focus();
+    if (regionOf(document.activeElement) === to) return;
+    from = to;
+  }
+}
+
 /** The focused pane trades places with its neighbour in direction `d` (it keeps the focus). */
 function swapDir(d: Dir) {
   const id = neighbour(paneTree, focused.id, d);
@@ -616,6 +692,7 @@ function tabToDir(d: Dir) {
   if (!to) {
     if (focused.strip.order.length < 2) return status(`Move tab: no pane ${DIR_WORD[d]}, and it is this pane's only tab`);
     if (panes.size >= MAX_PANES) return status(`Move tab: at most ${MAX_PANES} panes`);
+    if (!splitFits(focused, d === "left" || d === "right" ? "right" : "down", "Move tab")) return;
     const fresh = freshPaneId(panes.keys());
     to = makePane(fresh);
     panes.set(fresh, to);
@@ -630,8 +707,15 @@ function tabToDir(d: Dir) {
 
 /** Move the focused pane's border in direction `d` by one step. */
 function resizeDir(d: Dir) {
-  const next = resizeToward(paneTree, focused.id, d, RESIZE_STEP);
+  let next = resizeToward(paneTree, focused.id, d, RESIZE_STEP);
   if (next === paneTree) return status(`Resize: no border ${DIR_WORD[d] === "above" || DIR_WORD[d] === "below" ? DIR_WORD[d] : `on the ${d}`}`);
+  // The step stops at the pane floors (u0 U0-11); a step that changes nothing on screen says so.
+  const { w, h: hh } = panesBox();
+  if (w > 0 && hh > 0) {
+    const shownBefore = JSON.stringify(fitRatios(paneTree, w, hh));
+    next = fitRatios(next, w, hh);
+    if (JSON.stringify(next) === shownBefore) return status(`Resize: the panes are at their minimum size (${MIN_PANE_W} × ${MIN_PANE_H} px)`);
+  }
   paneTree = next;
   const z = zoomed;
   renderPaneTree();
@@ -1116,6 +1200,11 @@ function renderStrip(p: Pane) {
       el.addEventListener("click", () => showIn(p, t.id));
       return el;
     });
+  // The pane's accessible name says what it shows (u0 U0-09, partly: a visible label in the
+  // strip waits on the operator, kit ADR 2026-10-24 amend 2026-11-11 point 3 keeps the strip
+  // to Back / Forward and document tabs).
+  const shownTab = p.shown ? tabs.get(p.shown) : undefined;
+  p.el.setAttribute("aria-label", shownTab ? `Pane: ${shownTab.label}` : "Pane: empty");
   // Only the document tabs scroll.
   const docBar = h("div", { class: "tabs-docs" }, ...docs);
   rest.replaceChildren(...(docs.length ? [h("span", { class: "tab-sep" })] : []), docBar);
@@ -1905,13 +1994,46 @@ $("term-tabs").querySelector(".dock-group")!.addEventListener("click", (ev) => {
 // and Ctrl+` (the title bar stays native under Hyprland).
 $("term-tabs").querySelector(".term-toggle")!.addEventListener("click", () => runAction("terminal"));
 
-/** A splitter drag: `size(dx, dy)` sets the panel size from the pointer offset. */
+/** A splitter drag: `size(dx, dy)` sets the panel size from the pointer offset, at most once a
+ *  frame (u0 U0-18: every move used to write the size and reflow the view under it). The
+ *  pointer is captured, so a drag over the Oligarchy iframe or a webview keeps its moves and its
+ *  release; a cancelled pointer or a lost capture ends the drag like a release. */
 function splitter(el: HTMLElement, size: (dx: number, dy: number) => void) {
   el.addEventListener("pointerdown", (down) => {
-    const move = (ev: PointerEvent) => size(ev.clientX - down.clientX, ev.clientY - down.clientY);
+    let dx = 0;
+    let dy = 0;
+    let frame = 0;
+    let done = false;
+    // No text selection while dragging (a selection under the pointer turned the next press
+    // into a native drag of the selected text, which cancels the pointer mid-drag).
+    down.preventDefault();
+    document.body.classList.add("splitter-drag");
+    try {
+      el.setPointerCapture(down.pointerId);
+    } catch {
+      // A synthetic press (COLONY_SMOKE) has no active pointer to capture.
+    }
+    const apply = () => {
+      frame = 0;
+      size(dx, dy);
+    };
+    const move = (ev: PointerEvent) => {
+      dx = ev.clientX - down.clientX;
+      dy = ev.clientY - down.clientY;
+      if (!frame) frame = requestAnimationFrame(apply);
+    };
     const up = () => {
+      if (done) return;
+      done = true;
+      document.body.classList.remove("splitter-drag");
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      el.removeEventListener("lostpointercapture", up);
+      if (frame) {
+        cancelAnimationFrame(frame);
+        apply();
+      }
       terminals.fitActive();
       for (const v of centerTerms.values()) v.fit();
       editors.layout();
@@ -1919,19 +2041,28 @@ function splitter(el: HTMLElement, size: (dx: number, dy: number) => void) {
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    el.addEventListener("lostpointercapture", up);
   });
 }
 const clamp = (lo: number, hi: number, v: number) => Math.round(Math.max(lo, Math.min(Math.max(lo, hi), v)));
 splitter($("resizer"), (() => {
   let start = 0;
+  // The largest drawer that leaves the centre room for every pane at its floor (u0 U0-11),
+  // never under the size it had when the drag began (no jump at the first move).
+  let floorW = 0;
+  let floorH = 0;
   $("resizer").addEventListener("pointerdown", () => {
     const r = $("bottom").getBoundingClientRect();
     start = dock() === "side" ? r.width : r.height;
+    const c = $("panes").getBoundingClientRect();
+    floorW = Math.max(start, r.width + c.width - minSpan(paneTree, "right"));
+    floorH = Math.max(start, r.height + c.height - minSpan(paneTree, "down"));
   });
   return (dx: number, dy: number) => {
     const d = dock();
-    if (d === "side") shell.style.setProperty("--term-w", `${clamp(240, window.innerWidth - 420, start - dx)}px`);
-    else shell.style.setProperty("--bottom-h", `${clamp(80, window.innerHeight - 200, start + (d === "top" ? dy : -dy))}px`);
+    if (d === "side") shell.style.setProperty("--term-w", `${clamp(240, Math.min(window.innerWidth - 420, floorW), start - dx)}px`);
+    else shell.style.setProperty("--bottom-h", `${clamp(80, Math.min(window.innerHeight - 200, floorH), start + (d === "top" ? dy : -dy))}px`);
   };
 })());
 splitter($("side-resizer"), (() => {
@@ -2226,6 +2357,7 @@ function paneBeside(at: Pane, dir: SplitDir, before: boolean): Pane | null {
     status(`Split: at most ${MAX_PANES} panes`);
     return null;
   }
+  if (!splitFits(at, dir)) return null;
   const fresh = freshPaneId(panes.keys());
   const p = makePane(fresh);
   panes.set(fresh, p);
@@ -2955,6 +3087,8 @@ $("top-actions").querySelector('[data-cmd="start-project"]')!.setAttribute("titl
 function renderTopActions() {
   const bar = $("top-actions");
   bar.hidden = !workspace;
+  // More sits outside the row (u0 U0-10): it hides with it.
+  if (!workspace) $("btn-top-more").hidden = true;
   if (!workspace && document.getElementById("top-more-menu")) closeTopMenus();
   const plan = snapshot.activePlanFile;
   const pr = snapshot.data ? snapshot.now.progress : null;
@@ -2968,7 +3102,10 @@ function renderTopActions() {
 /** The agent actions never scroll sideways: the ones that do not fit fold into the More agent
  *  actions dropdown, from the right, the primary button last. Measured, not a media query:
  *  the custom title bar's menus and window controls take room the native mode does not.
- *  Reads the DOM only (renderTopActions calls it before this section has run). */
+ *  More is a sibling after the clipped row, never inside it (u0 U0-10: inside, it was clipped
+ *  to a stub once every action folded, so Run plan had no way in); a row with every action
+ *  folded is hidden. Reads the DOM only (renderTopActions calls it before this section has
+ *  run). */
 function fitTopActions() {
   const top = document.getElementById("top");
   const bar = document.getElementById("top-actions");
@@ -2978,6 +3115,8 @@ function fitTopActions() {
   const folded = () => items.map((el) => el.classList.contains("folded")).join();
   const before = folded();
   for (const el of items) el.classList.remove("folded");
+  bar.classList.remove("all-folded");
+  top.classList.remove("tight");
   more.hidden = true;
   const over = () => bar.scrollWidth > bar.clientWidth + 1 || top.scrollWidth > top.clientWidth + 1;
   if (over()) {
@@ -2988,6 +3127,11 @@ function fitTopActions() {
       if (!over()) break;
       el.classList.add("folded");
     }
+    bar.classList.toggle("all-folded", items.every((el) => el.classList.contains("folded")));
+    // Every action folded and still too wide (942 px with the custom title bar's menus): the
+    // parent path goes and the folder field may shrink under its readable floor, so the window
+    // controls stay on screen.
+    if (over()) top.classList.add("tight");
   }
   // An open dropdown no longer matches the row (its button folded, or the overflow rows
   // changed): close it. Unchanged (a snapshot event re-rendering): it stays open.
@@ -3037,6 +3181,10 @@ function setTopMenu(btn: HTMLElement, open: boolean, focus = false) {
   dd.style.overflowY = "auto";
   if (focus) dd.querySelector<HTMLButtonElement>("button")?.focus();
 }
+topMoreBtn.addEventListener("click", (ev) => {
+  ev.stopPropagation();
+  setTopMenu(topMoreBtn, topMoreMenu.hidden, ev.detail === 0);
+});
 $("top-actions").addEventListener("click", (ev) => {
   const el = (ev.target as HTMLElement).closest<HTMLElement>("button");
   const dd = TOP_DROPDOWNS.find(([b]) => b === el);
@@ -3174,6 +3322,8 @@ const ACTIONS: Record<string, () => unknown> = {
   "pane-focus-down": () => focusDir("down"),
   "pane-focus-next": () => focusCycle(1),
   "pane-focus-prev": () => focusCycle(-1),
+  "focus-region-next": () => focusRegion(1),
+  "focus-region-prev": () => focusRegion(-1),
   "pane-swap-left": () => swapDir("left"),
   "pane-swap-right": () => swapDir("right"),
   "pane-swap-up": () => swapDir("up"),
@@ -3659,6 +3809,14 @@ window.addEventListener(
       const t = ev.target;
       if (termFocus() || (t instanceof Element && t.closest("input, textarea, select, [contenteditable='true'], .monaco-editor"))) return;
       navigate(ev.key === "ArrowLeft" ? "back" : "forward");
+      ev.preventDefault();
+      ev.stopPropagation();
+      return;
+    }
+    // F6 / Shift+F6: the next / previous region (Go menu), in a terminal and the editor too,
+    // as in other IDEs (this listener runs in the capture phase, before xterm and Monaco).
+    if (ev.key === "F6" && !ev.ctrlKey && !ev.altKey && !ev.metaKey && workspace) {
+      runAction(ev.shiftKey ? "focus-region-prev" : "focus-region-next");
       ev.preventDefault();
       ev.stopPropagation();
       return;

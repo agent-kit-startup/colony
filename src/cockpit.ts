@@ -883,7 +883,10 @@ export class ActivityView extends View {
 
   private activityCard(): HTMLElement {
     const list = snapshot.activity.slice(0, 20);
-    return card("Activity", ...(list.length ? list.map((a) => h("div", { class: "row" }, chip(str(a.kind)), h("span", { class: "grow ellipsis", title: str(a.label) }, str(a.label)), h("span", { class: "run-meta mono" }, ago(a.at)))) : [empty("No recent activity.")]));
+    // One column template for the list (rows are subgrids): the kind chips share a column, so
+    // every label starts at the same x, and the time column stays put on rows without a time.
+    const rows = list.map((a) => h("div", { class: "row act-row" }, chip(str(a.kind)), h("span", { class: "ellipsis", title: str(a.label) }, str(a.label)), h("span", { class: "run-meta mono" }, ago(a.at))));
+    return card("Activity", ...(rows.length ? [h("div", { class: "act-list" }, ...rows)] : [empty("No recent activity.")]));
   }
 
   /** Every check: its state, id and detail, with the overall status and the pass count. */
@@ -892,20 +895,26 @@ export class ActivityView extends View {
     const checks: J[] = Array.isArray(hl.checks) ? hl.checks : [];
     const failing = checks.filter((c) => !c.ok).length;
     const status = str(hl.status, failing ? "degraded" : "ok");
+    // Chip, id and detail each in their own column of the list's template (rows are subgrids),
+    // each text ellipsized in its own box: the id never paints under the detail; a narrow card
+    // stacks the detail under the id (styles.css .health-card).
     const rows = checks.map((c) => {
       const detail = str(c.detail);
       const el = h(
         "div",
-        { class: "kv-row" },
-        h("div", { class: "row" }, checkChip(str(c.label, str(c.id)), c.ok ? "ok" : "fail"), h("span", { class: "grow dim small mono" }, str(c.id)), ...(detail ? [h("span", { class: "dim small ellipsis", title: detail }, detail)] : [])),
+        { class: "kv-row health-row" },
+        checkChip(str(c.label, str(c.id)), c.ok ? "ok" : "fail"),
+        h("span", { class: "health-id dim small mono ellipsis", title: str(c.id) }, str(c.id)),
+        h("span", { class: "health-detail dim small ellipsis", title: detail }, detail),
       );
       el.dataset.key = str(c.id);
       return el;
     });
     const c = card(
       { title: "Health", icon: "health", aside: checks.length ? [chip(status, status === "ok" ? "chip-done" : "chip-failed"), h("span", { class: "card-count" }, `${checks.length - failing} of ${checks.length} pass`)] : [] },
-      ...(rows.length ? rows : [empty("No health checks in the snapshot.")]),
+      ...(rows.length ? [h("div", { class: "health-list" }, ...rows)] : [empty("No health checks in the snapshot.")]),
     );
+    c.classList.add("health-card");
     c.dataset.part = "health";
     return c;
   }

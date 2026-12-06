@@ -270,3 +270,104 @@ test("a hand-edited tree Colony cannot trust reads as nothing (one pane)", () =>
   for (let i = 1; i <= MAX_PANES; i++) wide = { split: "right", ratio: 0.5, a: leaf(`w${i}`), b: wide };
   assert.equal(readSaved({ tree: wide, focused: "w0" }), null, "more panes than Colony opens");
 });
+
+// ---- pixel floors (kit plan colony-ux-panes-bento-rail u2, u0 finding U0-11) ----
+import { DIVIDER_PX, MIN_PANE_H, MIN_PANE_W, boxes as unitBoxes, clampRatioPx, fitRatios, fitsBox, minSpan } from "../src/panes.ts";
+
+/** Each pane's px size in a w x h box, the way the centre lays the tree out (flex shares of the
+ *  room left after each divider). */
+function pxSizes(n, w, h, out = new Map()) {
+  if ("pane" in n) return out.set(n.pane, { w, h });
+  const across = n.split === "right";
+  const total = (across ? w : h) - DIVIDER_PX;
+  const first = total * n.ratio;
+  pxSizes(n.a, across ? first : w, across ? h : first, out);
+  pxSizes(n.b, across ? total - first : w, across ? h : total - first, out);
+  return out;
+}
+
+test("the floor of a tree: a pane, side by side, one above the other", () => {
+  assert.equal(minSpan(one, "right"), MIN_PANE_W);
+  assert.equal(minSpan(one, "down"), MIN_PANE_H);
+  const row = splitPane(one, "p1", "right", "p2");
+  assert.equal(minSpan(row, "right"), 2 * MIN_PANE_W + DIVIDER_PX);
+  assert.equal(minSpan(row, "down"), MIN_PANE_H, "side by side: one pane's height");
+  const grid = splitPane(splitPane(row, "p1", "down", "p3"), "p2", "down", "p4");
+  assert.equal(minSpan(grid, "right"), 2 * MIN_PANE_W + DIVIDER_PX);
+  assert.equal(minSpan(grid, "down"), 2 * MIN_PANE_H + DIVIDER_PX);
+});
+
+test("a dragged ratio stops at both floors, inside the ratio bounds", () => {
+  // 1119px between the halves (a 1440 window, Explorer 240): the old 0.1 floor gave 112px.
+  assert.equal(clampRatioPx(0.1, 1119, MIN_PANE_W, MIN_PANE_W), MIN_PANE_W / 1119);
+  assert.equal(clampRatioPx(0.95, 1119, MIN_PANE_W, MIN_PANE_W), 1 - MIN_PANE_W / 1119);
+  assert.equal(clampRatioPx(0.4, 1119, MIN_PANE_W, MIN_PANE_W), 0.4, "a ratio inside the floors is kept exactly");
+  // A tall box: MIN_RATIO / MAX_RATIO still bound it.
+  assert.equal(clampRatioPx(0.01, 4000, MIN_PANE_H, MIN_PANE_H), MIN_RATIO);
+  assert.equal(clampRatioPx(0.99, 4000, MIN_PANE_H, MIN_PANE_H), MAX_RATIO);
+  // Both floors do not fit: the room follows the floors (no pane at zero).
+  assert.equal(clampRatioPx(0.9, 500, MIN_PANE_W, 2 * MIN_PANE_W + 1), MIN_PANE_W / (3 * MIN_PANE_W + 1));
+  assert.equal(clampRatioPx(0.3, 0, MIN_PANE_W, MIN_PANE_W), 0.3, "unmeasured: the ratio alone");
+  assert.equal(clampRatioPx(Number.NaN, 1000, MIN_PANE_W, MIN_PANE_W), 0.5);
+});
+
+test("the tree as shown keeps every pane at its floor where the box allows", () => {
+  // The u0 `free` cell: a 0.3 left column at 1440 (centre 1119 x 820) was 335px; at 942
+  // (centre ~676) it would have been ~200px.
+  let t = splitPane(one, "p1", "right", "p2");
+  t = setRatio(t, [], 0.1);
+  t = splitPane(t, "p2", "down", "p3");
+  for (const [w, h] of [[1119, 820], [676, 820], [1800, 1000]]) {
+    const shown = fitRatios(t, w, h);
+    for (const [id, s] of pxSizes(shown, w, h)) {
+      assert.ok(s.w >= MIN_PANE_W - 1e-6 && s.h >= MIN_PANE_H - 1e-6, `${id} at ${w}x${h}: ${s.w}x${s.h}`);
+    }
+    assert.deepEqual(leaves(shown), leaves(t), "no pane dropped");
+  }
+  // Room enough: the tree is returned as it is (same object, ratios as set).
+  const roomy = setRatio(splitPane(one, "p1", "right", "p2"), [], 0.4);
+  assert.equal(fitRatios(roomy, 1600, 900), roomy);
+  // Less room than the tree's floor: every pane keeps a share in proportion to its floor.
+  const four = splitPane(splitPane(splitPane(one, "p1", "right", "p2"), "p2", "right", "p3"), "p3", "right", "p4");
+  const tight = pxSizes(fitRatios(four, 676, 600), 676, 600);
+  for (const s of tight.values()) assert.ok(Math.abs(s.w - (676 - 3) / 4) < 1, `about equal shares: ${s.w}`);
+});
+
+test("a split is refused when the tree it makes cannot keep the floors", () => {
+  const row = splitPane(one, "p1", "right", "p2");
+  assert.equal(fitsBox(row, 1119, 820), true);
+  // A third column fits at 1119 (the neighbours give up room), a fourth does not.
+  const three = splitPane(row, "p2", "right", "p3");
+  assert.equal(fitsBox(three, 1119, 820), true);
+  assert.equal(fitsBox(splitPane(three, "p3", "right", "p4"), 1119, 820), false);
+  // Height: 401px holds two panes one above the other, 400 does not.
+  assert.equal(fitsBox(splitPane(one, "p1", "down", "p2"), 800, 2 * MIN_PANE_H + DIVIDER_PX), true);
+  assert.equal(fitsBox(splitPane(one, "p1", "down", "p2"), 800, 2 * MIN_PANE_H), false);
+  assert.ok(unitBoxes(three).size === 3);
+});
+
+// ---- keyboard regions (u0 finding U0-20) ----
+import { REGIONS, nextRegion } from "../src/panes.ts";
+
+test("F6 walks rail, Explorer, panes, drawer and wraps; Shift+F6 walks back", () => {
+  assert.deepEqual(REGIONS, ["rail", "side", "panes", "drawer"]);
+  const all = REGIONS;
+  const walk = (from, step, n) => {
+    const out = [];
+    let at = from;
+    for (let i = 0; i < n; i++) out.push((at = nextRegion(all, at, step)));
+    return out;
+  };
+  assert.deepEqual(walk("rail", 1, 4), ["side", "panes", "drawer", "rail"]);
+  assert.deepEqual(walk("rail", -1, 4), ["drawer", "panes", "side", "rail"]);
+  // A hidden Explorer and a closed drawer are skipped.
+  assert.equal(nextRegion(["rail", "panes"], "rail", 1), "panes");
+  assert.equal(nextRegion(["rail", "panes"], "panes", 1), "rail");
+  assert.equal(nextRegion(["panes", "rail"], "rail", -1), "panes", "the order is REGIONS', not the caller's");
+  // From outside every region (the top bar, the body): the panes first.
+  assert.equal(nextRegion(all, null, 1), "panes");
+  assert.equal(nextRegion(all, null, -1), "panes");
+  assert.equal(nextRegion(["rail", "side"], null, 1), "rail");
+  assert.equal(nextRegion(["rail", "panes"], "side", 1), "panes", "a region no longer shown counts as outside");
+  assert.equal(nextRegion([], "rail", 1), null);
+});

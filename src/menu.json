@@ -95,7 +95,9 @@
         { "id": "explorer-reveal", "label": "Reveal active file in the Explorer" },
         { "separator": true },
         { "id": "nav-back", "label": "Back" },
-        { "id": "nav-forward", "label": "Forward" }
+        { "id": "nav-forward", "label": "Forward" },
+        { "id": "focus-region-next", "label": "Focus the next region" },
+        { "id": "focus-region-prev", "label": "Focus the previous region" }
       ]
     },
     {

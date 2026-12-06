@@ -100,16 +100,24 @@ test("the chrome sizes the icons at 16px, one unit per pixel", () => {
     assert.match(rule, /width: 16px; height: 16px;/, sel);
   }
   assert.match(css, /--mc-chrome-icon-size: 16px/.test(read("tokens.css")) ? /\.space-icon \{[^\n]*var\(--mc-chrome-icon-size\)/ : /never/);
-  // Underlines and separators at 1px; the run-gate tab marks its state with the border colour.
-  assert.match(css, /\.tabbar \.tab \{[^\n]*border-bottom: 1px solid transparent; \}/);
-  assert.match(css, /\.tabbar \.tab\.run-gate \{ border-bottom-color: var\(--yellow\); \}/);
+  // Separators at 1px. A tab, a picker row and a toggle mark their state with the 1px border of
+  // the whole box (reserved transparent at rest): no fill, no underline (kit plan u0 U0-13).
+  assert.match(css, /\.tabbar \.tab \{ border: 1px solid transparent;[^\n]*\}/);
+  assert.ok(!/\.tabbar \.tab[^{]*\{[^\n]*border-bottom/.test(css), "no tab underline");
+  assert.match(css, /\.tabbar \.tab\.active \{ color: var\(--text-primary\); border-color: var\(--blue\); \}/);
+  assert.match(css, /\.tabbar \.tab\.run-gate \{ border-color: var\(--yellow\); \}/);
+  for (const sel of [".quick-item", ".rv-file"]) assert.match(css.split("\n").find((l) => l.startsWith(`${sel} {`)) ?? "", /border: 1px solid transparent;/, sel);
+  for (const sel of [".quick-item.sel", ".rv-file.sel", "button.toggle.on", "#panes.multi .pane.focused"]) {
+    const rule = css.split("\n").find((l) => l.startsWith(`${sel} {`));
+    assert.ok(rule && /border-color: var\(--blue\)/.test(rule) && !/background: var\(--[a-z]+-bg\)|box-shadow|border-left|border-bottom/.test(rule), `${sel}: ${rule}`);
+  }
   assert.ok(!/box-shadow: inset 0 -2px/.test(css), "no 2px inset underline");
   assert.match(css, /\.now-step:not\(:last-child\)::before \{[^\n]*width: 1px;/);
   // Active or current items: the 1px border colour only (no left bar, no inset, no tint).
   assert.match(css, /\.tree-row\.active \{ border-color: var\(--blue\); \}/);
   assert.match(css, /\.rail-item\.active \{ color: var\(--text-primary\); border-color: var\(--border-active\); \}/);
   for (const l of css.split("\n")) {
-    if (/\.(active|current|held)\b[^{]*\{/.test(l) && !/-mark\b|marker/.test(l)) { // a step or queue marker dot is a badge, not an item
+    if (/\.(active|current|held|sel|on|focused)\b[^{]*\{/.test(l) && !/-mark\b|marker/.test(l)) { // a step or queue marker dot is a badge, not an item
       assert.ok(!/border-left|inset \d/.test(l), `accent bar in: ${l}`);
       assert.ok(!/background: var\(--(blue|yellow|red)-bg\)/.test(l), `tinted fill in: ${l}`);
     }

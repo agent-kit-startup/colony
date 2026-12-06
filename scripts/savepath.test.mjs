@@ -103,3 +103,12 @@ test("a Ctrl+Alt press with an empty code falls back to its key (displays that s
   assert.equal(paneKey("KeyZ", false, false, "y"), "pane-zoom");
   assert.equal(paneKey("KeyY", false, false, "z"), null);
 });
+
+test("F6 / Shift+F6 focus the next / previous region and sit in the Go menu (u0 U0-20)", async () => {
+  assert.equal(SHORTCUTS["focus-region-next"], "F6");
+  assert.equal(SHORTCUTS["focus-region-prev"], "Shift+F6");
+  const fs = await import("node:fs/promises");
+  const main = await fs.readFile(new URL("../src/main.ts", import.meta.url), "utf8");
+  assert.ok(main.includes('"focus-region-next": () => focusRegion(1),') && main.includes('"focus-region-prev": () => focusRegion(-1),'), "both ids in ACTIONS");
+  assert.match(main, /if \(ev\.key === "F6" && !ev\.ctrlKey && !ev\.altKey && !ev\.metaKey && workspace\) \{\n\s+runAction\(ev\.shiftKey \? "focus-region-prev" : "focus-region-next"\);/, "the window key handler binds F6");
+});
