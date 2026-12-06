@@ -7,6 +7,7 @@
 // login command (`gh auth login`, `glab auth login --hostname <host>`).
 import { invoke } from "@tauri-apps/api/core";
 import { api, errText, h } from "./api";
+import { ForgeSetupBlock, forgeSetupApi } from "./forgesetup";
 import { hostApi } from "./hostreq";
 import { authorName, authors, bulkTargets, checkBadge, filterPrs, forgeCli, forgeTip, isBot, prRunRefs, NO_FILTER, type PrAction, type PrFilter, type PrWorktree, prAction, prState, stateTone } from "./prlist";
 import { ago, btn, busy, card, chip, empty, iconBtn, rerender } from "./ui";
@@ -90,10 +91,14 @@ export class PullRequestsSection {
   private selected = new Set<number>();
   private provider = "github";
   private hintEl = h("div", { class: "hint small", hidden: "" });
+  /** First run: the forge choice when the kit config has no git.provider (src/forgesetup.ts). */
+  private setup: ForgeSetupBlock;
+  private reloadQueued = false;
 
   constructor(private host: PrListHost) {
     this.refreshBtn = iconBtn("refresh", "", () => this.refresh(), { title: "Refresh (gh pr list)", "aria-label": "Refresh pull requests" });
-    this.el = card(h("span", { class: "grow" }, "Pull requests"), this.hintEl, this.filtersEl, this.bulkEl, this.body);
+    this.setup = new ForgeSetupBlock({ status: (m) => this.host.status(m), saved: () => this.reloadAfterSave() });
+    this.el = card(h("span", { class: "grow" }, "Pull requests"), this.hintEl, this.setup.el, this.filtersEl, this.bulkEl, this.body);
     this.el.querySelector(".card-title")?.append(h("span", { class: "spacer" }), this.refreshBtn);
     this.el.classList.add("forge-prs");
   }
@@ -101,10 +106,25 @@ export class PullRequestsSection {
   refresh() {
     if (this.loading) return;
     this.loading = true;
-    void busy(this.refreshBtn, "", () => this.load()).finally(() => (this.loading = false));
+    void busy(this.refreshBtn, "", () => this.load()).finally(() => {
+      this.loading = false;
+      if (this.reloadQueued) {
+        this.reloadQueued = false;
+        this.refresh();
+      }
+    });
+  }
+
+  /** The first-run choice was saved: reload now, or once the load in flight ends (it may
+   *  have read the provider before the write). */
+  private reloadAfterSave() {
+    if (this.loading) this.reloadQueued = true;
+    else this.refresh();
   }
 
   private async load() {
+    // Beside the list, never in front of it: the list loads as it did without a choice.
+    void forgeSetupApi.setup().then((s) => this.setup.update(s), () => this.setup.update(null));
     try {
       const st = await forgeApi.status();
       this.provider = st.provider;
