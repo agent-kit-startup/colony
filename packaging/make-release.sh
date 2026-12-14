@@ -15,7 +15,7 @@
 # Signing SHA256SUMS is a separate step (release workflow: tauri signer sign).
 # Usage: packaging/make-release.sh <version> <out dir>   (after pnpm tauri build)
 # Environment: COLONY_RELEASE_BIN, COLONY_PACKAGE_BIN, COLONY_RELEASE_APPIMAGE (paths),
-#   COLONY_RELEASE_REPO (owner/name for latest.json URLs, default agent-kit-startup/colony),
+#   COLONY_RELEASE_REPO (owner/name for latest.json URLs, default mission-kit/colony),
 #   COLONY_RELEASE_NOTES (latest.json notes).
 set -euo pipefail
 version="${1:?version}"
@@ -25,7 +25,7 @@ bin="${COLONY_RELEASE_BIN:-$repo/src-tauri/target/release/colony}"
 deb="$repo/src-tauri/target/release/bundle/deb/Colony_${version}_amd64.deb"
 appimage="${COLONY_RELEASE_APPIMAGE:-$repo/src-tauri/target/release/bundle/appimage/Colony_${version}_amd64.AppImage}"
 pkgbin="${COLONY_PACKAGE_BIN:-}"
-gh_repo="${COLONY_RELEASE_REPO:-agent-kit-startup/colony}"
+gh_repo="${COLONY_RELEASE_REPO:-mission-kit/colony}"
 [[ -x "$bin" ]] || { echo "missing $bin: run pnpm tauri build first" >&2; exit 1; }
 
 name="colony-$version-linux-x86_64"

@@ -8,15 +8,15 @@ Colony publishes under its own identity, not the personal `dadado` account (the 
 
 | Item | State (2026-10-19) | Owner |
 |------|--------------------|-------|
-| Publishing account | `agent-kit-startup` (a GitHub user account, not an org), 2FA on | operator |
-| GitHub App `Colony Release (agent-kit-startup)` | App ID 5382060, Contents read/write only, webhook off, installed on `agent-kit-startup/colony` only; secrets `COLONY_RELEASE_APP_ID`, `COLONY_RELEASE_APP_PRIVATE_KEY` set. Not used by the release workflow yet (it uses the run's own `GITHUB_TOKEN`); kept for publishing to a second repository. | operator |
-| App private key (`.pem`) | in `~/.config/colony-release/` (700 / 600); move into the password manager | operator, owed |
+| Publishing account | the `mission-kit` GitHub organization; the repository moved there from the `agent-kit-startup` user account on 2026-12-13 | operator |
+| GitHub App `Colony Release (agent-kit-startup)` | retired on 2026-12-13: no workflow used it (the release job publishes with the run's own `github.token`). Its secrets `COLONY_RELEASE_APP_ID` and `COLONY_RELEASE_APP_PRIVATE_KEY` were deleted from this repository; the app itself (App ID 5382060) is deleted in the `agent-kit-startup` account settings. | operator, owed (app deletion) |
+| App private key (`.pem`) | not needed since the app was retired: delete `~/.config/colony-release/` together with the app | operator, owed |
 | Release signing key | Tauri signer key (minisign format), key id `9A9BB4349C2248C6`, private key in the operator's `~/.tauri/colony-updater.key`; secrets `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` set. The public key is pinned in `packaging/install.sh`. | operator |
 | npm account | none: Colony is not on npm, and installs without npm | - |
 | Game content deploy key | unused since Colony stopped running the game engine (kit ADR 2026-11-17 point 1; the game is the web page loaded from its origin): the read-only deploy key on the private `agent-kit-startup/colony-game` (title `colony release (read-only)`) and the secret `COLONY_GAME_DEPLOY_KEY` of the Environment `game-content` can be deleted. The release job still names that Environment for its deployment policy, which admits only `v*` tags. | operator |
 | CI auth without surprise expiry | the release job uses only the per-run `GITHUB_TOKEN` and the signing key (neither expires) | - |
 | Download host | the GitHub Releases of this public repository (default base of `install.sh`; operator decision `Usar GitHub Releases`, 2026-10-23). No separate release host. | - |
-| `colony.missionkit.io` | a redirect only: `/install.sh` to `https://github.com/agent-kit-startup/colony/releases/latest/download/install.sh` (and `/` to the repository). DNS and the redirect are not set up yet. | operator, owed |
+| `colony.missionkit.io` | the Colony page of the Mission Kit sites, published from the Agent Kit landing sources; `/install.sh` is a 302 to `https://github.com/mission-kit/colony/releases/latest/download/install.sh` once the site is redeployed from sources that name this repository. | operator |
 
 ## Cutting a release
 
@@ -45,7 +45,7 @@ The channel is chosen at build time with a Cargo feature (`src-tauri/src/appupda
 
 | Channel | Build | Updates |
 |---------|-------|---------|
-| `direct` (default feature `channel-direct`) | `pnpm tauri build` | The official `tauri-plugin-updater` reads `https://github.com/agent-kit-startup/colony/releases/latest/download/latest.json` (prereleases are never "latest", so they never reach it), checks the minisign signature of the download against `plugins.updater.pubkey` (the release key `9A9BB4349C2248C6`, the same key `install.sh` pins) with `requireSignedVersion` (the signed trusted comment must name the announced version: no downgrade through a crafted `latest.json`), and installs it in place. User-started only: `Settings → App updates → Check for updates / Update and restart` (`Help → Check for updates` opens it and runs the check); nothing checks on a timer or at startup. |
+| `direct` (default feature `channel-direct`) | `pnpm tauri build` | The official `tauri-plugin-updater` reads `https://github.com/mission-kit/colony/releases/latest/download/latest.json` (prereleases are never "latest", so they never reach it), checks the minisign signature of the download against `plugins.updater.pubkey` (the release key `9A9BB4349C2248C6`, the same key `install.sh` pins) with `requireSignedVersion` (the signed trusted comment must name the announced version: no downgrade through a crafted `latest.json`), and installs it in place. User-started only: `Settings → App updates → Check for updates / Update and restart` (`Help → Check for updates` opens it and runs the check); nothing checks on a timer or at startup. |
 | `package` | `pnpm tauri build --no-bundle -- --no-default-features` | The updater crate is not compiled in. Settings → App updates says updates come from the package manager (`pacman -Syu` on Arch and Omarchy). AUR `missionkit-colony-bin` and omarchy-pkgs package the `-package` tarball. |
 
 What updates in place, on Linux: the plugin (2.14) installs an AppImage (rewrites the file, per user, no root) or a `.deb`/`.rpm` (as root through `pkexec dpkg -i` / `rpm -U`). It has no installer for the per-user tarball of `install.sh`; an unmarked binary falls through to the AppImage routine, which would overwrite it with AppImage bytes. So Colony installs in place only when it runs from the AppImage (`APPIMAGE` set and the AppImage bundle marker). From the tarball the check still says whether a newer release exists, and the update is the install line again (it keeps the previous version); from the `.deb` it is the newer `.deb`. `latest.json` lists only the AppImage.
@@ -84,9 +84,9 @@ Bumping the package to a new release (stable versions only: a `pkgver` cannot ca
 
 This repository is public, so its GitHub release files download anonymously and the GitHub Release is the download base; nothing is copied anywhere else.
 
-- Latest version: the tag `https://github.com/agent-kit-startup/colony/releases/latest` redirects to (`.../releases/tag/v<version>`), read from the redirect without the GitHub API (no rate limit, no JSON). With no published release the redirect lands on `.../releases` and the installer says so.
-- Files: `https://github.com/agent-kit-startup/colony/releases/download/v<version>/<file>`, the same `<base>/v<version>/<file>` shape as a local base.
-- The installer itself: `https://github.com/agent-kit-startup/colony/releases/latest/download/install.sh` (the release attaches its own `install.sh`). `https://colony.missionkit.io/install.sh` is only a redirect to it (operator, owed).
+- Latest version: the tag `https://github.com/mission-kit/colony/releases/latest` redirects to (`.../releases/tag/v<version>`), read from the redirect without the GitHub API (no rate limit, no JSON). With no published release the redirect lands on `.../releases` and the installer says so.
+- Files: `https://github.com/mission-kit/colony/releases/download/v<version>/<file>`, the same `<base>/v<version>/<file>` shape as a local base.
+- The installer itself: `https://github.com/mission-kit/colony/releases/latest/download/install.sh` (the release attaches its own `install.sh`). `https://colony.missionkit.io/install.sh` is only a redirect to it, served by the Mission Kit sites.
 
 `COLONY_DOWNLOAD_BASE` (`https://` or `file://`) replaces the GitHub base, for tests or a mirror. With it set, the latest version is read from `<base>/LATEST` (one line), as the release workflow and the install smoke do:
 
@@ -98,9 +98,9 @@ This repository is public, so its GitHub release files download anonymously and 
 ## Installing
 
 ```bash
-curl -fsSL https://github.com/agent-kit-startup/colony/releases/latest/download/install.sh | sh
-curl -fsSL https://github.com/agent-kit-startup/colony/releases/latest/download/install.sh | sh -s -- --version 0.1.0
-curl -fsSL https://github.com/agent-kit-startup/colony/releases/latest/download/install.sh | sh -s -- --uninstall
+curl -fsSL https://github.com/mission-kit/colony/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/mission-kit/colony/releases/latest/download/install.sh | sh -s -- --version 0.1.0
+curl -fsSL https://github.com/mission-kit/colony/releases/latest/download/install.sh | sh -s -- --uninstall
 ```
 
 `install.sh` (POSIX `sh`, no sudo):
@@ -113,7 +113,7 @@ curl -fsSL https://github.com/agent-kit-startup/colony/releases/latest/download/
 
 `--uninstall` removes the app folder, the launcher (only if this installer wrote it) and the desktop entry. The managed engine (`colony/engine`), the Node runtime (`colony/runtime`) and the settings (`~/.config/colony`) stay, and their paths are printed.
 
-Environment: `COLONY_DOWNLOAD_BASE` (`https://` or `file://`; default `https://github.com/agent-kit-startup/colony/releases/download`), `COLONY_VERSION`, `COLONY_BIN_DIR` (default `~/.local/bin`).
+Environment: `COLONY_DOWNLOAD_BASE` (`https://` or `file://`; default `https://github.com/mission-kit/colony/releases/download`), `COLONY_VERSION`, `COLONY_BIN_DIR` (default `~/.local/bin`).
 
 ## Smoke
 

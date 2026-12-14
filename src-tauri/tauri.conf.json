@@ -32,7 +32,7 @@
     },
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlBOUJCNDM0OUMyMjQ4QzYKUldUR1NDS2NOTFNibXRyNjlqR3cvQmRWREpQZXFWVUpGWll1ZVBGbFFIMDYyNkdIZ1BweGRhbFYK",
-      "endpoints": ["https://github.com/agent-kit-startup/colony/releases/latest/download/latest.json"],
+      "endpoints": ["https://github.com/mission-kit/colony/releases/latest/download/latest.json"],
       "requireSignedVersion": true
     }
   }

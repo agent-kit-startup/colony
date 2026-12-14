@@ -1,17 +1,17 @@
 #!/bin/sh
 # Colony installer (Linux x86_64, per user, no sudo).
 #
-#   curl -fsSL https://github.com/agent-kit-startup/colony/releases/latest/download/install.sh | sh
-#   curl -fsSL https://github.com/agent-kit-startup/colony/releases/latest/download/install.sh | sh -s -- --uninstall
+#   curl -fsSL https://github.com/mission-kit/colony/releases/latest/download/install.sh | sh
+#   curl -fsSL https://github.com/mission-kit/colony/releases/latest/download/install.sh | sh -s -- --uninstall
 #
-# (https://colony.missionkit.io/install.sh is meant to redirect to the first URL.)
+# (https://colony.missionkit.io/install.sh redirects to the first URL.)
 #
 # It downloads SHA256SUMS and SHA256SUMS.sig of a release, verifies the signature
 # with the Colony release public key below (minisign format, made by the Tauri
 # signer in the release workflow), checks the tarball against SHA256SUMS, and only
 # then installs. Any failed check stops before anything is written.
 #
-# Releases are the GitHub Releases of the public repository agent-kit-startup/colony.
+# Releases are the GitHub Releases of the public repository mission-kit/colony.
 # The latest version is the tag GitHub's releases/latest redirects to (prereleases
 # are never "latest"); files come from releases/download/v<version>/.
 #
@@ -39,7 +39,7 @@ set -eu
 
 PUBKEY_ID="9A9BB4349C2248C6"
 PUBKEY="RWTGSCKcNLSbmtr69jGw/BdVDJPeqVUJFZYuePFlQH0626GHgPpxdalV"
-RELEASES_URL="https://github.com/agent-kit-startup/colony/releases"
+RELEASES_URL="https://github.com/mission-kit/colony/releases"
 DEFAULT_BASE="$RELEASES_URL/download"
 
 say() { printf 'colony-install: %s\n' "$*"; }

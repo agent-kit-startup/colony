@@ -54,7 +54,7 @@ const RELEASE_SCAN: usize = 10;
 /// Mission Control snapshot schema major the native views read (`dashboardDataVersion`).
 pub const DASHBOARD_DATA_MAJOR: u64 = 1;
 /// Where kit releases (and their engine artifacts) are published.
-pub const DEFAULT_RELEASE_REPO: &str = "agent-kit-startup/agent-kit";
+pub const DEFAULT_RELEASE_REPO: &str = "mission-kit/agent-kit";
 /// Public key for engine signatures: the base64 line of the kit's minisign public key
 /// (`RW...`, the second line of the `.pub` file; key id `EE66495404D7ADCF`). Its secret half
 /// is the kit's CI secret ENGINE_SIGNING_KEY (ADR Consequence 4), and the kit's repository

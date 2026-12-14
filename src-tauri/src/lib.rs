@@ -593,7 +593,7 @@ mod tests {
         // options, so `*` crosses `/`; tauri-plugin-opener src/scope.rs `matches_url`): the two
         // entries admit every http(s) address the frontend sends, and nothing else.
         let admits = |u: &str| urls.iter().any(|p| glob::Pattern::new(p).unwrap().matches(u));
-        for u in ["https://example.com/", "https://github.com/agent-kit-startup/colony/pull/62?x=1#y", "http://localhost:5173/a/b"] {
+        for u in ["https://example.com/", "https://github.com/mission-kit/colony/pull/62?x=1#y", "http://localhost:5173/a/b"] {
             assert!(admits(u), "{u}");
         }
         for u in ["mailto:a@b.c", "tel:+10000000000", "file:///etc/hostname", "javascript:alert(1)", "ftp://example.com/"] {

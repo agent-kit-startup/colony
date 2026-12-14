@@ -30,7 +30,7 @@ export async function openAboutPanel() {
   const title = h("div", { class: "card-title" }, "Colony", h("span", { class: "spacer" }), btn("✕", close, { class: "icon", title: "Close" }));
   try {
     const s = await api.appUpdateStatus();
-    box.replaceChildren(title, row("Version", s.version), row("License", "Apache-2.0 · github.com/agent-kit-startup/colony"));
+    box.replaceChildren(title, row("Version", s.version), row("License", "Apache-2.0 · github.com/mission-kit/colony"));
   } catch (e) {
     box.replaceChildren(title, h("div", { class: "bad" }, errText(e)));
   }
