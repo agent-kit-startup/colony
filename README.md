@@ -1,3 +1,7 @@
+<p align="center">
+  <a href="https://colony.missionkit.io"><img src="assets/readme-banner.png" alt="Colony: people and agents ship together. The Colony window with the file explorer, the current mission and its to-dos, agent runs and the colony panel." width="100%"></a>
+</p>
+
 # Mission Kit Colony
 
 Colony is the Mission Kit desktop IDE: a Tauri 2 cockpit with Mission Control as its home screen. It drives the open [Agent Kit](https://github.com/mission-kit/agent-kit) CLI and each vendor's own agent on the user's own subscription or API key.
