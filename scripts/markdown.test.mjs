@@ -100,7 +100,7 @@ test("hostile text stays text", () => {
 test("link kinds: repo paths, web links; script and data URLs are refused", () => {
   assert.equal(linkKind(".cursor/plans/a.plan.md"), "repo");
   assert.equal(linkKind("../memory/decisions/x.md#point-3"), "repo");
-  assert.equal(linkKind("https://github.com/agent-kit-startup/colony/pull/62"), "web");
+  assert.equal(linkKind("https://github.com/mission-kit/colony/pull/62"), "web");
   assert.equal(linkKind("javascript:alert(1)"), null);
   assert.equal(linkKind(" JavaScript:alert(1)"), null);
   assert.equal(linkKind("data:text/html,<b>x</b>"), null);

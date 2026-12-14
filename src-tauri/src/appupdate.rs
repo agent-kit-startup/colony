@@ -196,7 +196,7 @@ mod tests {
         // Every Colony release is signed by a Tauri CLI that records the version in the
         // trusted comment, so a crafted latest.json cannot pair a new version with an old file.
         assert!(c.require_signed_version);
-        assert_eq!(c.endpoints[0].as_str(), "https://github.com/agent-kit-startup/colony/releases/latest/download/latest.json");
+        assert_eq!(c.endpoints[0].as_str(), "https://github.com/mission-kit/colony/releases/latest/download/latest.json");
         let text = String::from_utf8(b64decode(&c.pubkey)).unwrap();
         let install_sh = include_str!("../../packaging/install.sh");
         let pinned = install_sh.lines().find_map(|l| l.strip_prefix("PUBKEY=\"")).unwrap().trim_end_matches('"');

@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { editorLink, termLinkClick, webUrl } from "../src/weblink.ts";
 
 test("http and https addresses open, normalised", () => {
-  assert.equal(webUrl("https://github.com/agent-kit-startup/colony/pull/62"), "https://github.com/agent-kit-startup/colony/pull/62");
+  assert.equal(webUrl("https://github.com/mission-kit/colony/pull/62"), "https://github.com/mission-kit/colony/pull/62");
   assert.equal(webUrl("http://localhost:5173/x?y=1#z"), "http://localhost:5173/x?y=1#z");
   assert.equal(webUrl("  https://example.com  "), "https://example.com/", "trimmed, with the root path");
   assert.equal(webUrl("HTTPS://Example.COM/A"), "https://example.com/A", "the scheme and host lower-cased (the scope globs are case-sensitive)");

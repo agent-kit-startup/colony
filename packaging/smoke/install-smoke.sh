@@ -139,7 +139,7 @@ node -e '
   const p = m.platforms["linux-x86_64-appimage"];
   const sig = fs.readFileSync(process.argv[1] + "/Colony_0.0.9_amd64.AppImage.sig", "utf8").trim();
   if (m.version !== "0.0.9" || !p || p.signature !== sig || Object.keys(m.platforms).length !== 1
-    || p.url !== "https://github.com/agent-kit-startup/colony/releases/download/v0.0.9/Colony_0.0.9_amd64.AppImage"
+    || p.url !== "https://github.com/mission-kit/colony/releases/download/v0.0.9/Colony_0.0.9_amd64.AppImage"
     || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(m.pub_date)) { console.error(JSON.stringify(m)); process.exit(1); }
 ' "$work/rel9" || fail "latest.json"
 for f in colony-0.0.9-linux-x86_64-package.tar.gz Colony_0.0.9_amd64.AppImage latest.json; do

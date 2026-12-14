@@ -16,7 +16,7 @@ pkgver=0.6.0
 pkgrel=1
 pkgdesc='Colony, the Mission Kit desktop IDE for agent runs (prebuilt binary)'
 arch=('x86_64')
-url='https://github.com/agent-kit-startup/colony'
+url='https://github.com/mission-kit/colony'
 # Apache-2.0. Since v0.6.0 no Oligarchy game content ships in Colony builds: the game is a
 # web page Colony loads from its origin (NOTICE).
 license=('Apache-2.0')
@@ -44,7 +44,7 @@ provides=('missionkit-colony')
 conflicts=('missionkit-colony')
 options=('!strip' '!debug')
 _tarball="colony-${pkgver}-linux-x86_64-package.tar.gz"
-_raw="https://raw.githubusercontent.com/agent-kit-startup/colony/v${pkgver}"
+_raw="https://raw.githubusercontent.com/mission-kit/colony/v${pkgver}"
 source=(
   "${_tarball}::${url}/releases/download/v${pkgver}/${_tarball}"
   "colony-${pkgver}-NOTICE::${_raw}/NOTICE"

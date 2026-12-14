@@ -82,6 +82,6 @@ test(".SRCINFO was generated from this PKGBUILD", () => {
   assert.deepEqual(info("depends"), array("depends"));
   assert.deepEqual(info("provides"), array("provides"));
   assert.deepEqual(info("conflicts"), array("conflicts"));
-  assert.equal(info("source")[0], `colony-${ver}-linux-x86_64-package.tar.gz::https://github.com/agent-kit-startup/colony/releases/download/v${ver}/colony-${ver}-linux-x86_64-package.tar.gz`);
+  assert.equal(info("source")[0], `colony-${ver}-linux-x86_64-package.tar.gz::https://github.com/mission-kit/colony/releases/download/v${ver}/colony-${ver}-linux-x86_64-package.tar.gz`);
   assert.deepEqual(info("source").slice(3), ["colony-hde.desktop", "colony-hde-handler.desktop"]);
 });

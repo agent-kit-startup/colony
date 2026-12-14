@@ -1,6 +1,6 @@
 # Mission Kit Colony
 
-Colony is the Mission Kit desktop IDE: a Tauri 2 cockpit with Mission Control as its home screen. It drives the open [Agent Kit](https://github.com/agent-kit-startup/agent-kit) CLI and each vendor's own agent on the user's own subscription or API key.
+Colony is the Mission Kit desktop IDE: a Tauri 2 cockpit with Mission Control as its home screen. It drives the open [Agent Kit](https://github.com/mission-kit/agent-kit) CLI and each vendor's own agent on the user's own subscription or API key.
 
 Open source under the [Apache License 2.0](LICENSE) ([NOTICE](NOTICE)). Contributions come in under the Developer Certificate of Origin (`git commit -s`, see [CONTRIBUTING.md](CONTRIBUTING.md)). Colony collects no telemetry: its only network calls of its own are the engine and Node runtime downloads you start from `Settings → Engine…` and the app update check you start from `Settings → App updates` or `Help → Check for updates` (see [PRIVACY.md](PRIVACY.md)).
 
@@ -46,7 +46,7 @@ Not yet: engine choice per to-do (the CLI picks the backend per run), a driver r
 ## Install (Linux x86_64)
 
 ```bash
-curl -fsSL https://github.com/agent-kit-startup/colony/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/mission-kit/colony/releases/latest/download/install.sh | sh
 ```
 
 `packaging/install.sh` checks the release signature (minisign key `9A9BB4349C2248C6`, with `minisign` or OpenSSL 3) and the sha256 before it installs anything, installs per user without sudo, and `--uninstall` removes it again. `Settings → App updates` shows the version and the distribution channel (`Help → About Colony…` the version only): the AppImage of a release updates itself in place (signed, user-started); a tarball install updates by running the install line again; distro packages update through the package manager. Releases come from a pushed `v<version>` tag (`.github/workflows/release.yml`) and live in this repository's GitHub Releases; `install.sh` installs the Latest one unless `--version` names another. `https://colony.missionkit.io/install.sh` is meant to redirect to the URL above (not set up yet). See [docs/release.md](docs/release.md) for the release files, the identity checklist and the install smoke.
@@ -121,7 +121,7 @@ Open in my editor picks, in order: `editor.command` (a string split on spaces, o
 | `WEBKIT_DISABLE_DMABUF_RENDERER` | Colony sets it to `1` at startup on NVIDIA + Wayland (WebKitGTK's DMA-BUF renderer hangs there; found in the Colony UI benchmark). A value you set yourself always wins. |
 | `COLONY_ENABLE_DMABUF=1` | Keep the DMA-BUF renderer on NVIDIA + Wayland. |
 | `COLONY_ENGINE=<path>` | Run this kit instead of the managed engine: a checkout (repo root or `packages/cli`, after `pnpm build`) or an extracted engine artifact. Mission Control and agent runs use it (see Engine). |
-| `COLONY_ENGINE_REPO`, `COLONY_ENGINE_DOWNLOAD_BASE`, `COLONY_NODE_DIST_BASE` | Where `Install engine` looks: the GitHub repo whose latest release it installs (default `agent-kit-startup/agent-kit`), the download base (default `https://github.com/<repo>/releases/download`; files are `<base>/v<version>/agent-kit-engine-<version>.tar.gz`, `SHA256SUMS` and `SHA256SUMS.minisig`; `https` or `file` only), and the Node mirror (default `https://nodejs.org/dist`). |
+| `COLONY_ENGINE_REPO`, `COLONY_ENGINE_DOWNLOAD_BASE`, `COLONY_NODE_DIST_BASE` | Where `Install engine` looks: the GitHub repo whose latest release it installs (default `mission-kit/agent-kit`), the download base (default `https://github.com/<repo>/releases/download`; files are `<base>/v<version>/agent-kit-engine-<version>.tar.gz`, `SHA256SUMS` and `SHA256SUMS.minisig`; `https` or `file` only), and the Node mirror (default `https://nodejs.org/dist`). |
 | `COLONY_AGENT_KIT_BIN`, `COLONY_NODE_BIN`, `COLONY_GIT_BIN`, `COLONY_GH_BIN`, `COLONY_GLAB_BIN`, `COLONY_CLAUDE_BIN`, `COLONY_CODEX_BIN` | Use these binaries instead of the ones found on PATH. `COLONY_AGENT_KIT_BIN` also wins over the engine for agent runs and the queue runner. |
 | `COLONY_HOST_SPOOL`, `COLONY_HOST_CLI` | Set by Colony (not by you) in every terminal tab and agent run it starts: this window's request spool (`$XDG_RUNTIME_DIR/colony/<pid>/requests`, mode 0700, else under `~/.local/share/io.missionkit.colony/host/`) and the path of the Colony binary, for `"$COLONY_HOST_CLI" request ...` (see Host requests). |
 | `COLONY_DASHBOARD_SERVE` | Path to a `dashboard/serve.mjs` to run instead of the engine's. |

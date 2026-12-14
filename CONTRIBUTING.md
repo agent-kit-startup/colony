@@ -14,7 +14,7 @@ There is no CLA. Sign-off is checked at review; there is no DCO bot or CI step. 
 
 ## Names and logo
 
-The license covers the code, not the names "Mission Kit", "Agent Kit" or the helmet logo. A published modified version uses another name and logo. See the Agent Kit [names and logo policy](https://github.com/agent-kit-startup/agent-kit/blob/main/TRADEMARKS.md).
+The license covers the code, not the names "Mission Kit", "Agent Kit" or the helmet logo. A published modified version uses another name and logo. See the Agent Kit [names and logo policy](https://github.com/mission-kit/agent-kit/blob/main/TRADEMARKS.md).
 
 ## Build
 
